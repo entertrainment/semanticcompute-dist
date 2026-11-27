@@ -14,7 +14,8 @@
 </style>
 </head>
 <body>
-<p><a href="index.html">← SemanticCompute</a></p>
+<p><a href="index.html">← SemanticCompute</a> · <a href="privacy.html">Privacy policy</a></p>
+<p style="color:#6c8083;font-size:0.9rem">Last updated: 27 November 2026</p>
 <h1>Licence-service privacy</h1>
 <p>The signed SemanticCompute CLI, MCP, and Live distribution binaries contact the SemanticCompute licence
 service before a compute operation. The request contains the licence key, executable name, operation name, full
@@ -29,6 +30,21 @@ kernels, file paths, source code, or parity results.</p>
 and revocation. Entitlement and checkout records are retained for licensing, support, abuse prevention, and audit
 needs. Contact <a href="mailto:douglas@entertrainment.co.uk">douglas@entertrainment.co.uk</a> for an access or
 deletion request.</p>
+<h2>Country-level activity</h2>
+<p>When a licence check succeeds, the service records the two-letter country Cloudflare attributes to the request
+(for example <code>GB</code>), together with the licence, the executable and the day, and counts checks per day. It
+does not store your IP address, city or any finer location. This shows where SemanticCompute is used, in aggregate,
+and helps detect licence misuse.</p>
+<h2>Problem reports (off unless you turn them on)</h2>
+<p>Problem reports are <b>off by default</b>. If you set <code>SEMANTICCOMPUTE_DIAGNOSTICS=1</code>, the software
+reports errors, warnings and slow operations to the licence service, authenticated by your licence key. Each report
+contains only: a category (error, warning or slow), a short code, the executable, the operation name, an optional
+catalogue family name, the version, the platform, an optional duration and a count. It never contains your inputs,
+outputs, kernels, file paths, source code or message text, and the service refuses any report that does. The country
+of the request is recorded as above. A copy of every report sent is written locally to
+<code>~/Library/Application Support/SemanticCompute/diagnostics-sent.jsonl</code> (macOS) or
+<code>~/.local/share/semanticcompute/diagnostics-sent.jsonl</code> (Linux) so you can see exactly what was sent.
+Remove the setting to stop.</p>
 <h2>Local identity</h2>
 <p>The default installation identifier is randomly generated and stored at <code>~/.semanticcompute/device-id</code>
 with mode <code>0600</code>. It is not derived from hardware serial numbers. Removing it creates a new installation
