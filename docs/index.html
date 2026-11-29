@@ -551,7 +551,7 @@
   <div class="wrap row">
     <div class="brand"><span class="glyph" aria-hidden="true"></span> SemanticCompute</div>
     <nav>
-      <span class="pill sig">v1.23.0</span>
+      <span class="pill sig">v1.30.0</span>
       <a class="ghost-link section-link" href="#new">What’s new</a>
       <a class="ghost-link section-link" href="#live">Live status</a>
       <a class="ghost-link section-link" href="#contract">Proof</a>
@@ -586,18 +586,18 @@
           legitimate approximation, it prescribes a stated tolerance, not a change.
         </p>
         <div class="cta-row">
-          <a class="btn primary" href="mailto:douglas@entertrainment.co.uk?subject=SemanticCompute%20licensed%20beta">Request a licensed build →</a>
+          <a class="btn primary" href="pricing.html">Get Pro — £49/month →</a>
           <a class="btn ghost" href="#live">Live verification →</a>
-          <a class="btn ghost" href="https://github.com/entertrainment/semanticcompute-dist/blob/main/RELEASE_NOTES_1.23.0.md">Release notes →</a>
+          <a class="btn ghost" href="https://github.com/entertrainment/semanticcompute-dist/blob/main/RELEASE_NOTES_1.30.0.md">Release notes →</a>
           <a class="btn ghost" href="#contract">The parity contract →</a>
         </div>
         <div class="platforms" aria-label="Platforms and availability">
-          <span class="pf"><b>macOS 1.23.0</b> — universal Intel + Apple Silicon; Developer-ID signed and notarised</span>
-          <span class="pf"><b>Linux 1.23.0</b> — native x86-64 + AArch64 binaries from the tagged CI build</span>
+          <span class="pf"><b>macOS 1.30.0</b> — universal Intel + Apple Silicon; Developer-ID signed and notarised</span>
+          <span class="pf"><b>Linux 1.30.0</b> — x86-64 + AArch64 binaries built from the tagged commit in the Swift 6.2 container (glibc + libcurl 4)</span>
           <span class="pf">emits <b>Metal · portable C · WebGPU · CUDA&nbsp;(recorded device parity)</b></span>
         </div>
         <div class="statline" role="list" aria-label="The current source verification surface">
-          <span role="listitem"><b>188</b> verified families</span>
+          <span role="listitem"><b>314</b> verified families</span>
           <span role="listitem"><b>1,385</b> tests total · <b>294</b> Swift Testing suites + XCTest</span>
           <span role="listitem"><b>391</b> kernels · <b>249</b> lowerings · <b class="sig">0 failed</b></span>
         </div>
@@ -620,77 +620,80 @@
     <div class="wrap">
       <div class="release-mast">
         <div class="sec-head">
-          <p class="eyebrow">Current release · licensed, exact, agent-ready</p>
-          <h2>Verification you can distribute without giving away the engine.</h2>
-          <p class="lead">Version 1.23.0 grows the catalogue to 188 families, adds exact storage and checkout
-            evidence, exposes 20 bounded MCP tools, and puts every native commercial executable behind the same
-            expiring, revocable entitlement. CPU reference truth, contracts, lowering, and parity remain aligned.</p>
+          <p class="eyebrow">Current release · 1.30.0 · imaging, proved</p>
+          <h2>32 new families for image validation, measurement and reconstruction.</h2>
+          <p class="lead">Version 1.30.0 grows the released catalogue from 274 to 306 families: 31 for photographic
+            validation, assessment, calibration and reconstruction, plus streaming prosody analysis. Each has a
+            deterministic CPU reference, a stated contract and an external or closed-form oracle. 22 run on the GPU
+            under a measured tolerance, 17 of them bit-exact; the 10 host-only families say so. Pro is now on sale
+            online, with the licence key issued the moment payment completes.</p>
         </div>
         <div class="release-actions">
-          <a class="btn copy" href="https://github.com/entertrainment/semanticcompute-dist/releases/tag/v1.23.0">View all 15 assets →</a>
+          <a class="btn copy" href="https://github.com/entertrainment/semanticcompute-dist/releases/tag/v1.30.0">View all 16 assets →</a>
           <a class="btn ghost" href="https://github.com/entertrainment/semanticcompute-dist/blob/main/CHANGELOG.md">Changelog →</a>
         </div>
       </div>
 
       <div class="grid cols-3">
         <article class="card release-card">
-          <span class="release-no">01 · LICENSED DISTRIBUTION</span>
-          <h3>Every native compute path fails closed.</h3>
-          <p>The parity CLI, MCP server, and Live service check a stamped build, entitlement expiry, credits, and
-            device ceiling before paid work executes. Help, version, discovery, and health remain available.</p>
-          <p>The service stores only peppered key hashes and hashed installation IDs. Administrators can inspect,
-            renew, revoke, or reset devices, with every mutation recorded in an audit ledger.</p>
+          <span class="release-no">01 · VALIDATION</span>
+          <h3>Colour and structure differences you can cite.</h3>
+          <p>CIEDE2000 reproduces Sharma, Wu and Dalal's 34 published pairs, with a pinned hue arctangent so CPU
+            and Metal take the same branch at the formula's 180° discontinuity. SSIM matches scikit-image and is
+            bit-exact on Metal.</p>
+          <p>A masked fidelity bound reports worst and mean deviation per region against a per-region limit; a NaN
+            fails its region, and an empty region passes and says so.</p>
         </article>
         <article class="card release-card">
-          <span class="release-no">02 · EXACT AUDIT / STORAGE</span>
-          <h3>Large evidence sets stay exact and inspectable.</h3>
-          <p>APFS checksum validation, variable-span overlap, CSR components, stable sparse assignment, growth
-            evidence, lexical scans, segmented UInt64 ranks, and bounded span search avoid Float/JSON precision
-            loss and return explicit refusal states.</p>
-          <p>Filesystem traversal, normalisation, persistence, deletion policy, and UI virtualisation stay with
-            the host. SemanticCompute accelerates bounded evidence, never the decision to delete or merge.</p>
+          <span class="release-no">02 · ASSESSMENT · CALIBRATION</span>
+          <h3>Measure the photograph before you trust it.</h3>
+          <p>Focus maps, noise-level fit, JPEG blockiness, banding, spectral alias probing, slanted-edge MTF
+            (ISO&nbsp;12233), colour-chart fit with held-out ΔE00, Brown–Conrady lens correction, flat-field and
+            camera-response fits.</p>
+          <p>Each is checked against a real oracle: closed forms, OpenCV, scikit-image, a real ImageIO JPEG, or the
+            published paper's coefficients.</p>
         </article>
         <article class="card release-card">
-          <span class="release-no">03 · MCP / LIVE / DOCKER</span>
-          <h3>The same proof surface reaches every serious agent.</h3>
-          <p>One validated MCPB manifest advertises all 20 tools to Claude, Codex, Gemini, and editor agents. A
-            licensed non-root Docker MCP image carries the exact source commit, a persistent device identity, SBOM,
-            provenance, and a signed multi-architecture digest.</p>
-          <p>The bounded Live service and D1 control plane are runtime-tested locally. The public browser remains
-            disabled until a pinned hosted runner produces its own canary receipt.</p>
+          <span class="release-no">03 · RECONSTRUCTION · CAPTURE</span>
+          <h3>Restoration you can rule out, not just run.</h3>
+          <p>An image-formation operator with its exact adjoint (⟨Ax, y⟩ = ⟨x, Aᵀy⟩ to 8.7e−18), a measurement
+            residual that can rule a restoration out but never certifies one, demosaicing, total-variation prox,
+            homography fit, pyramids, exposure fusion and burst merge.</p>
+          <p>Polarisation, photometric stereo, spectral reflectance and a Bayes update with expected information
+            gain, for choosing the next photograph.</p>
         </article>
       </div>
 
-      <div class="family-panel" aria-label="Selected verified additions in SemanticCompute 1.23.0">
-        <p class="label">1.23 evidence and distribution additions</p>
+      <div class="family-panel" aria-label="Selected verified additions in SemanticCompute 1.30.0">
+        <p class="label">1.30 families</p>
         <div class="family-cloud" role="list">
-          <span role="listitem">SHA-256 variable spans</span>
-          <span role="listitem">byte diff + first mismatch</span>
-          <span role="listitem">CBOR structural scan</span>
-          <span role="listitem">prefix scan + compaction</span>
-          <span role="listitem">histogram + entropy</span>
-          <span role="listitem">canonical key ordering</span>
-          <span role="listitem">strict UTF-8 validation</span>
-          <span role="listitem">Base58 + multibase</span>
-          <span role="listitem">unsigned varint codec</span>
-          <span role="listitem">frozen context/type probe</span>
-          <span role="listitem">whole-document plan</span>
-          <span role="listitem">CDDL flat validation VM</span>
-          <span role="listitem">APFS metadata checksum</span>
-          <span role="listitem">variable-span overlap</span>
-          <span role="listitem">CSR graph components</span>
-          <span role="listitem">irregular growth evidence</span>
-          <span role="listitem">commercial entitlement gate</span>
-          <span role="listitem">bounded Live byte parity</span>
-          <span role="listitem">licensed Docker MCP</span>
+          <span role="listitem">CIEDE2000 (Sharma pairs)</span>
+          <span role="listitem">SSIM · bit-exact on Metal</span>
+          <span role="listitem">masked fidelity bound</span>
+          <span role="listitem">gradient structure change</span>
+          <span role="listitem">focus map</span>
+          <span role="listitem">noise-level fit</span>
+          <span role="listitem">blockiness · banding</span>
+          <span role="listitem">spectral alias probe</span>
+          <span role="listitem">slanted-edge MTF</span>
+          <span role="listitem">colour chart fit</span>
+          <span role="listitem">lens distortion · flat field</span>
+          <span role="listitem">formation operator + adjoint</span>
+          <span role="listitem">demosaic (Malvar–He–Cutler)</span>
+          <span role="listitem">homography · exposure fusion</span>
+          <span role="listitem">Stokes polarisation</span>
+          <span role="listitem">photometric stereo</span>
+          <span role="listitem">spectral → XYZ</span>
+          <span role="listitem">Bayes update + information gain</span>
+          <span role="listitem">streaming prosody</span>
         </div>
       </div>
 
-      <div class="release-proof" role="list" aria-label="SemanticCompute 1.23.0 release proof">
+      <div class="release-proof" role="list" aria-label="SemanticCompute 1.30.0 release proof">
         <span role="listitem"><b class="ok">TAGGED</b>exact source commit stamped</span>
-        <span role="listitem"><b class="ok">15 ASSETS</b>native cut + evidence</span>
+        <span role="listitem"><b class="ok">16 ASSETS</b>native cut + evidence</span>
         <span role="listitem"><b>MACOS</b>universal · signed · notarised</span>
-        <span role="listitem"><b>LINUX</b>native x86-64 + AArch64</span>
+        <span role="listitem"><b>LINUX</b>x86-64 + AArch64 from the tag</span>
         <span role="listitem"><b>SUPPLY CHAIN</b>SHA-256 · SBOM · notice</span>
       </div>
     </div>
@@ -936,7 +939,7 @@ curl https://semanticcompute-trial.douglas-57d.workers.dev/v1/health</div>
       </div>
 
       <div class="card" style="margin-top:18px; border-left:3px solid var(--diverge)">
-        <span class="kicker">Local engineering evidence · not 1.23 release proof</span>
+        <span class="kicker">Local engineering evidence · not 1.30 release proof</span>
         <h3>Keep the wins, losses and unrun consumer fields together.</h3>
         <p>The extended ledger reports release-mode local family measurements from <code>HEAD 55ae773</code>
           plus a recorded dirty-source digest, including faster, slower and parity-preserving outcomes. Its
@@ -962,7 +965,7 @@ curl https://semanticcompute-trial.douglas-57d.workers.dev/v1/health</div>
           diffed against the CPU truth; <b>WGSL/WebGPU</b> is validated on every specimen by a real WebGPU front end
           and executed on-device for the affine and matmul kernels (full-family WGSL execution in progress);
           <b>CUDA</b> is emitted by the core and <em>executed by the optional NVIDIA runner</em> — 17 tests across
-          three suites on an RTX 4070 Ti SUPER at source checkpoint <code>f183b0d</code>, covering odd extents,
+          three suites on an RTX 5880 Ada Generation at source checkpoint <code>2b63e64</code>, covering odd extents,
           folded-4D dispatch, branches, NaN/±∞ semantics, uint marshalling, loops, and the float-vector layer under
           a stated no-fast-math contract. Earlier RTX 5080 and RTX 5060 Ti runs provide historical device breadth. The
           <a href="https://github.com/entertrainment/semanticcompute-dist/blob/main/docs/cuda-parity-evidence.txt" style="color:inherit">evidence log published</a>
@@ -1013,11 +1016,11 @@ curl https://semanticcompute-trial.douglas-57d.workers.dev/v1/health</div>
           <span class="kicker">Proven, not asserted</span>
           <h3>Passes are on-device parity tests</h3>
           <p>The compiler's optimisation passes are verified semantics-preserving by running before/after on the
-            GPU and comparing bit-for-bit. 1,385 tests are green on macOS (1,374 across 294 Swift Testing suites,
-            plus 11 XCTest cases); three backends execute in-core (Metal, C, WebGPU). The optional CUDA runner has
-            17 tests across three suites recorded green on an RTX 4070 Ti SUPER at source checkpoint
-            <code>f183b0d</code>. The 1.23.0 tag had no online NVIDIA runner, so families added after that checkpoint
-            are not claimed as freshly NVIDIA-executed in this release.</p>
+            GPU and comparing bit-for-bit. 1,456 tests are green on macOS (1,445 across 310 suites in the core
+            target, plus 11 in the Live and licence targets); three backends execute in-core (Metal, C, WebGPU). The
+            optional CUDA runner has 17 tests across three suites recorded green on an RTX 5880 Ada at source
+            checkpoint <code>2b63e64</code>, where the whole package suite (1,272 tests) and all 15 zoo specimens also
+            ran. That checkpoint precedes the 1.30.0 tag, so later changes, including every 1.30.0 imaging family, are not claimed as NVIDIA-executed.</p>
         </div>
       </div>
 
@@ -1078,35 +1081,35 @@ curl https://semanticcompute-trial.douglas-57d.workers.dev/v1/health</div>
     <div class="wrap">
       <div class="sec-head">
         <p class="eyebrow">The substrate · grown by consumer demand</p>
-        <h2>188 kernel families — each one carrying its own proof.</h2>
+        <h2>314 kernel families — each one carrying its own proof.</h2>
         <p class="lead">A family is not a kernel in a zip: it is a CPU reference, a stated contract, and a GPU
           lowering that must agree — under a tolerance that is <em>measured and justified</em>, never inherited.
           Four gates hold the library honest: a symbol index in which every kernel-emitting implementation is
-          claimed exactly once, a compile sweep across all 391 programs, a catalogue pin a new family cannot
+          claimed exactly once, a compile sweep across all 400 programs, a catalogue pin a new family cannot
           dodge, and the parity suite itself. A family lands only when a real pipeline measured the need —
           and ships only when every gate passes.</p>
       </div>
 
       <div class="lib-grid">
         <div>
-          <div class="kindbars" aria-label="Family count by kind, 188 total">
-            <div class="kindbar" style="--w:100%"><span>signal &amp; DSP</span><span class="track"><span class="fill"></span></span><span class="n">61</span></div>
-            <div class="kindbar" style="--w:41%"><span>reduction</span><span class="track"><span class="fill"></span></span><span class="n">25</span></div>
-            <div class="kindbar" style="--w:41%"><span>linear algebra</span><span class="track"><span class="fill"></span></span><span class="n">22</span></div>
-            <div class="kindbar" style="--w:26%"><span>pointwise</span><span class="track"><span class="fill"></span></span><span class="n">16</span></div>
-            <div class="kindbar" style="--w:25%"><span>stencil</span><span class="track"><span class="fill"></span></span><span class="n">13</span></div>
-            <div class="kindbar" style="--w:19%"><span>morphology</span><span class="track"><span class="fill"></span></span><span class="n">11</span></div>
-            <div class="kindbar" style="--w:17%"><span>sampling</span><span class="track"><span class="fill"></span></span><span class="n">9</span></div>
-            <div class="kindbar" style="--w:15%"><span>indexing</span><span class="track"><span class="fill"></span></span><span class="n">9</span></div>
-            <div class="kindbar" style="--w:10%"><span>interpolation</span><span class="track"><span class="fill"></span></span><span class="n">5</span></div>
-            <div class="kindbar" style="--w:10%"><span>data movement</span><span class="track"><span class="fill"></span></span><span class="n">6</span></div>
-            <div class="kindbar" style="--w:6%"><span>normalisation</span><span class="track"><span class="fill"></span></span><span class="n">3</span></div>
-            <div class="kindbar" style="--w:13%"><span>scan</span><span class="track"><span class="fill"></span></span><span class="n">8</span></div>
+          <div class="kindbars" aria-label="Family count by kind, 314 total">
+            <div class="kindbar" style="--w:100%"><span>signal &amp; DSP</span><span class="track"><span class="fill"></span></span><span class="n">130</span></div>
+            <div class="kindbar" style="--w:46%"><span>linear algebra</span><span class="track"><span class="fill"></span></span><span class="n">37</span></div>
+            <div class="kindbar" style="--w:45%"><span>reduction</span><span class="track"><span class="fill"></span></span><span class="n">38</span></div>
+            <div class="kindbar" style="--w:26%"><span>pointwise</span><span class="track"><span class="fill"></span></span><span class="n">25</span></div>
+            <div class="kindbar" style="--w:22%"><span>stencil</span><span class="track"><span class="fill"></span></span><span class="n">20</span></div>
+            <div class="kindbar" style="--w:18%"><span>morphology</span><span class="track"><span class="fill"></span></span><span class="n">13</span></div>
+            <div class="kindbar" style="--w:15%"><span>sampling</span><span class="track"><span class="fill"></span></span><span class="n">14</span></div>
+            <div class="kindbar" style="--w:15%"><span>indexing</span><span class="track"><span class="fill"></span></span><span class="n">10</span></div>
+            <div class="kindbar" style="--w:9%"><span>interpolation</span><span class="track"><span class="fill"></span></span><span class="n">7</span></div>
+            <div class="kindbar" style="--w:9%"><span>data movement</span><span class="track"><span class="fill"></span></span><span class="n">6</span></div>
+            <div class="kindbar" style="--w:5%"><span>normalisation</span><span class="track"><span class="fill"></span></span><span class="n">5</span></div>
+            <div class="kindbar" style="--w:14%"><span>scan</span><span class="track"><span class="fill"></span></span><span class="n">9</span></div>
 
           </div>
-          <p style="margin-top:18px;color:var(--text-dim);font-size: 0.8125rem;max-width:52ch">Counts are the
-            1.23.0 catalogue, pinned by a test — the page cannot claim families the source does not
-            carry. Browse them from any MCP client: <code style="font-family:var(--font-mono);font-size:.9em">sc_list_families</code>
+          <p style="margin-top:18px;color:var(--text-dim);font-size: 0.8125rem;max-width:52ch">Counts are the current
+            source catalogue (the 1.30.0 release carries 306), pinned by a test — the page cannot claim families the
+            source does not carry. Browse them from any MCP client: <code style="font-family:var(--font-mono);font-size:.9em">sc_list_families</code>
             returns each family's reference, contract and lowering signatures.</p>
         </div>
 
@@ -1140,13 +1143,22 @@ curl https://semanticcompute-trial.douglas-57d.workers.dev/v1/health</div>
               context loading, dynamic maps and diagnostic construction stay with the CPU reference.</p>
           </div>
           <div class="card lanecard">
-            <span class="new">current · v1.23</span>
+            <span class="new">carried forward · v1.23</span>
             <span class="kicker">Storage &amp; code evidence</span>
             <h3>Exact candidates, with refusal built in</h3>
             <p>Variable-span set overlap keeps exact numerators and denominators; sparse assignment keeps each
               UInt64 cost component explainable; CSR analysis exposes WCC/SCC, cycles and topological strata;
               irregular-time growth detection abstains when coverage, identity, timing or counters stop being
               comparable. These are evidence surfaces, never deletion or merge decisions.</p>
+          </div>
+          <div class="card lanecard">
+            <span class="new">current · v1.30</span>
+            <span class="kicker">Motion &amp; perception</span>
+            <h3>Tracks with holes, measured honestly</h3>
+            <p>Banded DTW drops a refused frame instead of zero-filling it; masked Savitzky–Golay fits each window
+              to the samples actually observed; gap fill bridges only short interior gaps; Procrustes aligns
+              keypoints without reflection; parabolic refinement separates peaks that argmax ties. Each holds a
+              bit-exact contract against its CPU reference on the GPU.</p>
           </div>
           <div class="card lanecard">
             <span class="kicker">Audio &amp; onset</span>
@@ -1168,11 +1180,11 @@ curl https://semanticcompute-trial.douglas-57d.workers.dev/v1/health</div>
           <div class="sec-head" style="margin-bottom:24px">
             <p class="eyebrow">Release artifacts · licence controlled</p>
             <h2>Give every serious coding agent the same numerical proof tools.</h2>
-            <p class="lead">The complete 1.23.0 distribution ships the MCP server, parity CLI, and Live service as signed, notarised
-              universal macOS binaries and native x86-64 + AArch64 Linux archives. Every binary carries the exact
+            <p class="lead">The complete 1.30.0 distribution ships the MCP server, parity CLI and Live service as signed, notarised
+              universal macOS binaries and x86-64 + AArch64 Linux archives, plus the workbench on macOS. Every binary carries the exact
               tagged source commit; the release also includes checksums, an SBOM, licence notice and CUDA evidence.
               This release checks an expiring, revocable entitlement before CLI, MCP, or Live
-              compute operations. Bounded trial keys can carry job and installation limits; paid keys follow their
+              compute operations, and before every MCP resource or prompt read. Bounded trial keys can carry job and installation limits; paid keys follow their
               subscription. The source is closed; serious evaluators can review it under NDA. Earlier downloaded
               artifacts predate this gate and remain governed by their licence terms.</p>
           </div>
@@ -1184,7 +1196,7 @@ curl -fsSL raw.githubusercontent.com/entertrainment/<span class="s">semanticcomp
 <span class="c"># Claude Desktop: just double-click semanticcompute-mcp.mcpb (Settings ▸ Extensions)</span></div>
           <p style="color:var(--text-dim); font-size: 0.8125rem; margin-top:10px">
             Prefer a manual binary? Grab one from <a href="https://github.com/entertrainment/semanticcompute-dist/releases" style="color:var(--diverge)">Releases</a>.
-            Read the <a href="https://github.com/entertrainment/semanticcompute-dist/blob/main/RELEASE_NOTES_1.23.0.md" style="color:var(--diverge)">detailed 1.23.0 notes</a>
+            Read the <a href="https://github.com/entertrainment/semanticcompute-dist/blob/main/RELEASE_NOTES_1.30.0.md" style="color:var(--diverge)">detailed 1.30.0 notes</a>
             or the <a href="https://github.com/entertrainment/semanticcompute-dist/blob/main/CHANGELOG.md" style="color:var(--diverge)">complete changelog</a>.
             Per-client setup (Claude Desktop · Claude Code · Codex · Gemini · VS Code · Cursor · Windsurf) is in the
             <a href="https://github.com/entertrainment/semanticcompute-dist/blob/main/docs/INSTALL-MCP.md" style="color:var(--diverge)">install guide</a>.</p>
@@ -1252,7 +1264,7 @@ curl -fsSL raw.githubusercontent.com/entertrainment/<span class="s">semanticcomp
 <footer>
   <div class="wrap row">
     <span>© 2026 Douglas Horner (Entertrainment) · commercial licence · <a href="pricing.html">Pricing</a> · <a href="terms.html">Terms</a> · <a href="refund.html">Refunds</a> · <a href="privacy.html">Privacy</a> · <a href="mailto:douglas@entertrainment.co.uk">Contact</a></span>
-    <span>SemanticCompute v1.23.0 · Metal · Portable&nbsp;C · WebGPU · CUDA&nbsp;(recorded device parity)</span>
+    <span>SemanticCompute v1.30.0 · Metal · Portable&nbsp;C · WebGPU · CUDA&nbsp;(recorded device parity)</span>
   </div>
 </footer>
 
@@ -1270,7 +1282,7 @@ curl -fsSL raw.githubusercontent.com/entertrainment/<span class="s">semanticcomp
     // [css-class, text] — every line verbatim from the published log.
     var LINES = [
       ['head', '=== provenance ==='],
-      ['dim',  'git: f183b0d · source-free Linux test payload'],
+      ['dim',  'git: 2b63e64 · source-free Linux test payload'],
       ['head', '=== GPU / driver ==='],
       ['dim',  'GPU 0: NVIDIA GeForce RTX 4070 Ti SUPER · driver 610.43.02 · compute 8.9'],
       ['dim',  'CUDA-BOUND-DEVICE: ordinal 0'],

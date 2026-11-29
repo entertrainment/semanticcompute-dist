@@ -6,6 +6,1779 @@ All notable changes to SemanticCompute are recorded here. The format follows
 governance test (`GovernanceGateTests`) and the CI doc-sync step both enforce it, so version notes can never
 ship out of step with the code.
 
+## [Unreleased]
+
+### Changed
+- **The comparison tools' element ceiling is raised 100 000 → 4 000 000, and is now configurable.** The old limit
+  turned away work the tools can genuinely do: a 128³ volume is 2 097 152 voxels, so a whole-volume comparison was
+  refused by a factor of twenty while a machine with gigabytes free sat idle. The new default clears 128³ per array
+  with headroom, and `SEMANTICCOMPUTE_MAX_ARRAY_ELEMENTS` overrides it where the host has the memory.
+  It stays a **bound**, deliberately, because the binding constraint is the TRANSPORT rather than the number:
+  every value crosses stdio as JSON text and is parsed into a boxed array before it is ever a `Float`. Measured
+  cost is **19.66 bytes of JSON per element**, so 256³ would be ~195 MB *per array* — removing the bound outright
+  would not make that work, it would trade a clear, actionable error for an out-of-memory kill of the server
+  process, taking every tool down with it. For volumes at that scale compare SUMMARIES (per-label counts,
+  surface-distance metrics, error against a radius estimate), which is cheaper and more diagnostic than tens of
+  millions of element-wise verdicts.
+  All **46** schema `maxItems` entries and the **4** descriptions that quoted the figure now derive from the
+  constant, as does the advertised `bounds`, so the contract a client validates against is always the limit
+  actually enforced — previously the same number was written in 51 places and could drift.
+
+### Added
+
+- **Fuzz Factory support on the netlist family** (for Circuit Lab's ZVEX Fuzz Factory specification and its review):
+  a `bjtPNP` element (the NPN law with reversed junction voltages and negated terminal currents — a PNP stage with a
+  negated supply and input is the NPN stage negated bit for bit); `Potentiometer` with linear, synthetic-audio and
+  measured-table tapers and end resistance (a pot in a supply line never reaches zero ohms); `kclResidual`, the largest
+  KCL defect per sample at the accepted solution, so a batch carries a per-instance convergence status instead of
+  trusting a fixed Newton count; and `NetlistLibrary.fuzzFactoryLevel1`, the review's evidence-level-1 Fuzz-Face-lineage
+  starting netlist (two PNP germanium stages, positive ground, Stab as a variable resistor in series with the battery,
+  Drive as emitter degeneration with its bypass, Comp in the second collector path, Gate as a shunt, Volume as the
+  output divider, battery internal resistance as a fixture) — every value marked unverified. Tests: both stages bias
+  between rail and ground, KCL converges below 1e−7 A under signal, 20 mV in is a clipped fuzz out, Stab starves the
+  rail monotonically, and a 32-instance control-grid bank runs on Metal (the review's Phase 8 pattern).
+  - Control conventions follow the knob (1 = clockwise): Gate clockwise lowers the collector shunt.
+  - The bank exposed a real Float property, now stated in the contract: a two-stage fuzz inside a 100 kΩ feedback loop
+    amplifies the few-ULP exp difference between libm and Metal by its ~60 dB gain and its slow bias states accumulate
+    it — 2.5e−4 V of drift over 50 ms, against 0.2–31 µV for the single-stage banks. `parityContract(for:voltageScale:gain:)`
+    scales the bar with the host-stated small-signal gain (128·2⁻²³·max(|V|max, gain·V_T)); The Double comparison
+    below then showed the drift is the backends' exponential implementations amplified by the gain, not Float rounding
+    as such: the Float CPU reference tracks checked Double to 6 µV on this circuit.
+  - That comparison exists: `~/Documents/Adult/Tools/SemanticComputeParity` runs Circuit Lab's `TransientSimulator`
+    (checked Double, trapezoidal) and the SC netlist on the same fixtures under a contract. RC, antiparallel diode
+    clipper and common-emitter fixtures agree to 0.30 µV, 0.24 µV and 0.95 µV, and the Fuzz Factory level-1 netlist itself to 3.7 µV
+    (default controls) and 6.0 µV (Stab starved, Drive up) over 0.3 s — the PNP element against an independent PNP — the Scientific Foundations'
+    "independent implementations" evidence (Chapter 32.4) and Milestone 0.8's CPU/backend parity, for the first time.
+- **MNA netlist** (`CircuitNetlistFamily.swift`): modified nodal analysis for small audio circuits with one topology
+  per generated Metal kernel and per-instance component values — a bank of the same circuit with different parts runs
+  one thread per instance. Elements: resistor, capacitor (linear and the X7R bias law), inductor (linear and cubic
+  saturating), voltage source (constant or input-driven), VCVS, diode stack, Ebers–Moll BJT and Koren triode with
+  analytic Jacobians; trapezoidal companions; dense Gaussian elimination with partial pivoting; a fixed Newton count
+  with the lane's junction limiter scaling the whole step; continuable state. `NetlistLibrary` holds the lane's circuits
+  as netlists. Oracles: an RLC ladder equals its H(s) pre-warped to 1e−5; the netlist reproduces the diode clipper,
+  capacitor one-port (linear and biased), saturating transformer and op-amp stage families; a common-emitter stage's gain
+  is −g_m·R_c/(1 + g_m·R_e) and a common-cathode 12AX7's is −μR_L/(r_p + R_L + (μ + 1)R_k) at the operating point the
+  netlist itself finds (1 % and 2 %). Metal: a linear ladder bank is bit-exact; clipper, common-emitter and
+  common-cathode banks are within 64·2⁻²³·|V|max (measured 0.2 µV, 1.4 µV and 31 µV on 6 V, 15 V and 350 V scales).
+  Context: Circuit Lab (`~/Documents/Adult`) already has a Double MNA solver with a wider element set and live ngspice
+  fixtures; this family is its Float/GPU counterpart and an independent implementation to hold it against, not a
+  replacement. Not in this cut: current sources, MOSFET/JFET, pentode, slew and rails, ideal transformer, junction
+  capacitance, sparsity, adaptive steps.
+- **Circuit-element lane** (seven families, `docs/CIRCUIT_ELEMENTS.md`) for an experimental audio-electronics game whose
+  components must behave like the parts they are named after, and whose circuits must be solved rather than approximated
+  by gain nodes. Device laws are pointwise and return what a Newton solver stamps; stages are sequential per instance
+  with continuable state, so banks of them run in parallel on the GPU. Every family has a closed-form oracle beyond
+  CPU↔GPU parity (the trapezoidal rule IS the bilinear transform, so a stage's tone gain equals the network's H(s) at
+  the pre-warped frequency to 1e−5; the clipper's quasi-static output is the Lambert-W solution; the transformer agrees
+  with an independent Double RK4; the triode and BJT laws agree with their Double forms).
+  - **Diode law**: Shockley forward current for a stack of k diodes with the SPICE breakdown term, as current or
+    conductance, I_s scaled with temperature by the SPICE rule; e^x − 1 as 2·sinh(x/2)·e^(x/2) (Metal has no expm1)
+    with a plain e^x − 1 below x = −20, where the product form overflows sinh against an underflowing exp (NaN on the
+    CPU, 0 on a GPU that flushes subnormals — found by the parity test at −10 V). Presets: 1N4148, 1N4007, 1N34A
+    germanium, 1N5817 Schottky, red and blue LEDs, a 5.1 V Zener, the textbook ideal.
+  - **Diode clipper**: V_in —R— V_o with C and two antiparallel stacks (silicon, germanium, LED, Zener-via-breakdown;
+    asymmetric counts), trapezoidal with a fixed-count Newton. SPICE's junction limiter (pnjlim) creeps from the off side
+    in steps of a few thermal voltages and does not reach a 1.6 V LED knee in a fixed count; the step from at or below
+    the critical voltage now lands on it, which is safe because below the knee the exponential is small by definition.
+    `residual` reports |g|/(G + G_c) in volts so a host proves convergence (hard ±4.5 V steps: under 10 µV, the Float
+    floor of the residual itself). A symmetric clipper is odd bit for bit.
+  - **Capacitor one-port**: ESR, leakage, a dielectric-absorption branch and a class-II DC-bias law
+    C(V) = C_0/(1 + (V/V_b)²), behind a series resistor; presets for polypropylene film, aluminium electrolytic,
+    tantalum, X7R (rated voltage = V_b) and C0G. The charge DIFFERENCE is formed directly (arctangent subtraction
+    identity with its ±π branch) — forming the absolute charge at a 16 V bias quantised a 10 mV tone to per cent. Linear
+    law bit-exact; bias law within a stated bar. The Float state floor is stated and pinned: a 10 mV tone on 16 V reads
+    0.23 % high in gain, and slow leakage/absorption drifts need a control rate (`stallVoltage`).
+  - **Audio transformer**: the T-equivalent referred to the primary (winding and core-loss resistances, leakage and
+    magnetising inductances, cubic magnetising law i_m = (Φ/L_m)(1 + (Φ/Φ_k)²)), reduced to one unknown per sample
+    (the flux) and solved by Newton; bit-exact. Presets: 600:600 line, 1:10 mic input, 10k:8 valve output, a small cheap
+    1:1 and a big-iron 1:1. The third harmonic grows as the cube of the drive; the output is odd bit for bit. Core
+    hysteresis is composed from `Hysteresis`, not fitted here.
+  - **Triode law** (Koren, the published 12AX7 / 12AU7 / 12AT7 parameter sets, with the subcircuits' pwr + pwrs factor
+    so those K_G1 values apply unchanged; overflow-free softplus) with a behavioural grid-conduction current, and
+    `smallSignal` for g_m, r_p and μ. **Bipolar transistor law** (Ebers–Moll transport form with the simple Early
+    factor; 2N3904, 2N2222, a representative germanium). Both pointwise, both return the currents a stage solver stamps.
+  - **Op-amp stage**: a single-pole open loop under resistive feedback (non-inverting, inverting, follower), slew-rate
+    limit and output rails; NE5532, NE5534, TL072, 741, LM358, OPA2134 at datasheet-typical values. Bit-exact; below
+    slewing it equals the bilinear transform of the first-order closed loop; a 741 follower ramps at exactly SR·h per
+    sample.
+  - Not built, and said so in the lane document: a general MNA netlist solver (the game's "Electrical Circuit Engine"),
+    Gummel–Poon, MOSFET, pentode, Jiles–Atherton, tape, converters beyond the existing `Sample representation`
+    quantiser, digital logic and parity (exact integer host code). The quantiser proposed for this lane was dropped
+    because `Sample representation` already provides it.
+
+## [1.30.0] — 2026-11-15
+
+### Added
+
+- **Image Studio validation and assessment families** (for Hidden Gem's Image Studio, whose roadmap pins a replay rule of ΔE00 ≤ 0.5,
+  reference metrics, and "documentary regions must not change beyond a tolerance"). Thirteen families here and eighteen more in groups A–C
+  below: 31 in all, catalogue 275 → 306:
+  - **CIEDE2000** (ΔE00 per element from two planar CIELAB fields; Metal kernel with precise:: transcendentals). Oracle:
+    all 34 of Sharma, Wu and Dalal's published test pairs, in Double (≤ 5e−5) and in Float (≤ 2e−4); scikit-image 0.26
+    for sRGB → Lab and ΔE00. Host conversion to Lab from sRGB, Display P3 or their linear forms (D65 from its
+    chromaticity). The hue comes from a pinned arctangent, bit-identical on CPU and Metal, so both take the same
+    branch at the formula's |Δh′| = 180° discontinuity (the stress lab's full mode caught libm and `precise::atan2`
+    rounding (−1, 1) against (1, −1) one ULP apart: ΔE 10.11 against 10.08). Parity is a measured tolerance.
+  - **SSIM** (Gaussian 11 × 11, σ = 1.5, population moments, the valid region; scikit-image's Gaussian SSIM). Oracle:
+    scikit-image 0.26 mean and map values on formula-defined images, SSIM(x, x) = 1, both 8-bit and unit ranges.
+    Same Float operations in the same order on CPU and Metal.
+  - **Masked fidelity bound** (max-over-channels |candidate − source| per element, then LabelwiseReduction per region,
+    then a pass/fail per region against a max bound and an optional mean bound). The deviation map is bit-exact on
+    Metal. A NaN fails its region instead of being skipped; an empty region passes and says it is empty. A ΔE00 map
+    can be passed as the deviation, so the replay rule is checked region by region.
+  - **Per-pixel ensemble variance** (mean, two-pass population variance, min, max across K reconstructions) for the
+    uncertainty overlay: spread, not a calibrated probability. NaN in any draw propagates to all four outputs. Metal
+    bit-exact.
+  - **Focus map** (variance of the 4-neighbour Laplacian in a clamped window, two-pass). Oracle: the closed form
+    2(cos ω − 1)²·A² for a sinusoid, and a monotone fall under Gaussian blur. It ranks focus and texture; it is not a
+    blur radius. Metal bit-exact.
+  - **Noise level fit** (Poisson–Gaussian variance = a·intensity + b): per-tile mean and sample variance over masked
+    flat tiles on the GPU (bit-exact), then a binned-median least-squares line on the host that refuses a one-level
+    fit. Oracle: synthetic bands of known a and b. On processed JPEG or HEIC it measures the delivered noise, not the
+    sensor's.
+  - **Gradient structure change** (Sobel magnitude a candidate gained or lost against its source, above a noise floor):
+    evidence for invented detail (added) and erased detail (removed), to summarise per region with the fidelity bound.
+    Not a verdict: a deblur legitimately adds gradient. Metal bit-exact.
+  - **Uncertainty calibration** (host-only): coverage at 1, 2 and 3 σ and ENCE over equal-count σ bins, so an
+    uncertainty overlay is shown as a confidence only if it is honest on a reference suite. Oracle: N(0, σ²) errors
+    give Gaussian coverage; a σ halved is caught.
+  - **Blockiness** (host-only): boundary-to-interior step ratio for an 8 × 8 (or any) block grid, with an offset search
+    for cropped pictures. Oracle: a real ImageIO JPEG at quality 0.2 scores well above 1 at offset (0, 0); a smooth
+    uncompressed image scores ≈ 1. A real texture of period 8 also scores high; the offset search tells them apart.
+  - **Slanted-edge MTF** (host-only, ISO 12233): per-row edge centroids, a line fit (1°–20° slant), a quarter-pixel
+    ESF along the perpendicular distance, a Hamming-windowed LSF and a derivative-corrected DFT, with MTF50 and MTF at
+    Nyquist. Oracle: Gaussian edges of σ 0.7–1.6 at 5° and 11° match exp(−2π²σ²f²)·sinc(πf/4) within 0.03, MTF50
+    within 3 %.
+  - **Colour chart fit** (host-only): 3 × 3 or exposure-invariant root-polynomial (degree 2) correction by Cholesky
+    least squares, with ΔE00 per patch through CIEDE2000 and hold-out patches reported separately. Oracle: a known
+    crosstalk is inverted to ΔE00 < 0.01; half the light in gives half the value out.
+  - **Lens distortion correction** (Brown–Conrady k1–k3, p1–p2, one model per channel so lateral chromatic aberration is
+    corrected in the same pass; bilinear clamp-to-edge resampling; Double inverse for points). Oracle: a scene
+    photographed through a known lens is restored within interpolation error and its colour planes come back into
+    register. Metal bit-exact.
+  - **Flat-field fit** (polynomial illumination surface of degree ≤ 6 over a masked flat target, Cholesky least
+    squares; gain = target / surface). Oracle: a quartic vignette is recovered to 1e−4 and flattened to 1e−4; a masked
+    stripe does not bias it. Metal gain map bit-exact.
+- **Image Studio fusion, HDR, spectral and polarisation families** (six; for Image Studio's multi-shot garment
+  photography: front, back and detail shots fused, brackets for velvet blacks and satin highlights, and the capture
+  kit's polariser and spectral lanes). Each has a CPU reference, a contract and an external or closed-form oracle;
+  five have Metal lowerings held to the reference under a measured bar.
+  - `HomographyFit`: Hartley-normalised DLT solved in Double (9 × 9 Jacobi), deterministic RANSAC seeded through
+    `SeededRandomFieldReference`, transfer errors and a null-space uniqueness ratio, plus a Metal kernel scoring every
+    correspondence against many candidates (bit-exact). Matches OpenCV `getPerspectiveTransform` to 3e-15 and an
+    independent NumPy SVD DLT to 2e-15; recovers H with 40 % gross outliers. OpenCV `findHomography` refines by
+    Levenberg–Marquardt and differs by 1.1e-4 relative; this family stops at the algebraic estimate and says so.
+  - `LaplacianPyramid`: Burt–Adelson reduce and expand matching OpenCV `pyrDown` / `pyrUp` to 6e-8, including
+    pyrUp's odd-size edge rule (reflect-101 on the 2·n grid, then cropped; not reflect-101 on the coarse grid), build,
+    collapse (worst error 0.1 of the stated bound of 2⁻²³ per level) and multi-band blending. Metal reduce, expand
+    and blend are bit-exact.
+  - `ExposureFusion`: Mertens, Kautz and Van Reeth weights, blended through `LaplacianPyramid`. Agrees with OpenCV
+    `createMergeMertens(1, 1, 1)` to 1.2e-7 on an 8-bit bracket. OpenCV converts with `COLOR_RGB2GRAY`, so it must be
+    given RGB-ordered data, and its default ωe = 0 is not the paper's. One real disagreement is documented: at pixels
+    that are neutral grey in every shot, all weights sit on the 1e-12 floor and OpenCV's Float channel-mean rounding
+    decides the result (0.2 apart on a first fixture); this family takes the plain mean there. Metal weights within
+    2 ULP (bar 4; three separate `exp` calls had measured 6, so it evaluates one).
+  - `RobustBurstMerge`: per-pixel Tukey biweight (c = 4.685) from the median, scaled by a σ² = a·I + b noise model,
+    with per-pixel weight sums and inlier counts. With K = 8, the merged variance is 1.04 × σ²/K; a moving object and
+    dead pixels get weight exactly 0. Metal is bit-exact, including NaN (missing) samples.
+  - `StokesPolarisation`: S0–S2, DoLP (not clamped) and AoLP (atan2(0, 0) never evaluated) from 0/45/90/135°
+    captures, with two diffuse/specular splits: sampled min/max, which can under-state specular by up to 29 %
+    (cos 45°, pinned), and the exact fitted-sinusoid split. Recovers Malus's-law fixtures to 2e-7. Metal agrees within
+    3 ULP on AoLP and bit-exact on every other plane (bar 4).
+  - `SpectralFromRGB` (host-only): the smoothest reflectance spectrum that reproduces an RGB exactly through known
+    sensitivities and illuminant, or a Tikhonov trade-off, labelled an estimate. It reports singular values, the
+    condition number, the metameric black dimension and a per-band metamer envelope in reflectance units. It matches
+    NumPy (KKT system, `pinv`, `solve`) to 9e-13. A straight-line spectrum is recovered to 3e-4 RMS and a broad smooth
+    one to 4.8 %; a spike is not recovered (95 % error), and its relative ambiguity of 1.07 says so. A posterior
+    "variance resolved" measure was tried and dropped: it read 99.96 % even for the spike. The tests use synthetic
+    Gaussian camera sensitivities, not a real camera.
+- **Image Studio inverse-problem families** (goal 1, y = D(H(x)) + n), plus spectral colorimetry.
+  - **Image formation operator**: the camera forward model A — separable clamp-to-edge blur (SeparableConv's pass,
+    bit for bit, so its kernel is reused), integer box or decimation downsample, optional Bayer RGGB mosaic — and its
+    **exact adjoint** Aᵀ, with the clamped border and the CFA phase transposed correctly. Aᵀ's dense matrix equals
+    the transpose of A's entry for entry on small cases (including axes shorter than the PSF); the dot-product
+    identity holds to 9e-18 in Double and 2e-10 in Float (measured); a flipped-kernel "adjoint" (2.7e-3) and a wrong
+    Bayer phase (0.06) fail it.
+    The forward model matches SciPy on a pinned fixture. Metal bit-exact.
+  - **Measurement residual**: re-render an estimate through A, residual and z-score under σ² = a·I + b, and the
+    N(0, 1) coverage summary (tail mass at k against erfc, in binomial standard errors). The true scene passes; a 3%
+    exposure error, a one-pixel shift, over-smoothing and an invented patch are all flagged, the patch locally. A change
+    in A's null space is (by construction) invisible: consistency rules restorations out, never certifies one.
+    Metal bit-exact.
+  - **Demosaic** (RGGB): bilinear, equal to OpenCV's bilinear Bayer conversion on an integer fixture, and
+    Malvar–He–Cutler 2004, whose impulse responses are the published coefficients; reflect-101 border keeps the CFA
+    phase; on a smooth synthetic scene MHC scores 46.5 dB PSNR against bilinear's 41.9. Metal bit-exact.
+  - **TV proximal operator** (Chambolle 2004): fixed iterations, pinned step, primal–dual gap reported. The dual
+    objective is monotone (τ = 1/8; relative gap 4.4e-3 after 400 iterations on a 64 × 48 test image); a one-row image
+    matches Condat's exact 1-D algorithm to 6.8e-6 (Float, 4,000 iterations); a two-level step matches its closed form.
+    Metal bit-exact per step.
+  - **Gradient check** (host-only): central differences along seeded random directions and the dot-product adjoint
+    test. Correct quadratic, logistic and image-formation data-term gradients measure 6e-11, 1.6e-9 and 2.7e-8
+    against a 1e-6 tolerance; wrong ones (missing transpose, missing regulariser, a 0.1% scale, the naive adjoint) fail.
+  - **Spectral → XYZ / Lab** (host-only): CIE 1931 2° CMFs and D65 embedded at 5 nm from the CIE's own datasets
+    (DOIs and checksums in the header; CC BY-SA 4.0), illuminant A from its defining formula. D65 and A white points
+    match CIE 015 to its published precision.
+- **Image Studio group A: banding, spectral alias probe, camera response, discrete Bayes, information gain and
+  photometric stereo** (six families for Image Studio's assessment, calibration and active-acquisition work).
+  - **Banding detection**: per tile, adjacent-pixel differences classed flat, step or edge; score = plateau share ×
+    step-sign coherence × step-size uniformity × (1 − edge share), with the dominant quantum. A tile owns the pairs
+    whose first pixel lies in it, so a band edge on a tile boundary is still seen. Exact on a staircase of bands L wide
+    (score (L − 1)/L, step q); dithered and unquantised ramps score low; Core Image's own `CIColorPosterize` output is
+    flagged and its input is not. Metal bit-identical.
+  - **Spectral alias probe**: Hann-windowed 2-D DFT of N × N tiles from host-built, exactly conjugate-symmetric tables,
+    the dominant peak with sub-bin frequency, concentration and a near-Nyquist flag, and a two-capture fold test
+    (real texture, aliased with its lowest consistent order, ambiguous, inconsistent). One tile alone cannot tell an
+    alias from texture, and the test says so. Spectrum agrees with numpy `fft2` and SC's radix-2 FFT; Metal
+    bit-identical.
+  - **Camera response fit** (host-only): Debevec–Malik with hat weights and smoothness λ, solved by Householder QR in
+    Double, plus the eq. 6 radiance map. Agrees with numpy `lstsq` on the identical system; recovers gamma 2.2 and a
+    logistic S-curve to the closed form.
+  - **Discrete Bayes update**: batched posterior over K hypotheses with the max shift and log evidence; NaN, impossible
+    evidence and excluded hypotheses pinned; terms below e⁻⁸⁷ dropped so no subnormal forms on either backend. Metal
+    within the stated 8-ULP bar (measured 3).
+  - **Expected information gain** (host-only): mutual information per capture action, per-outcome posteriors and a
+    ranking by gain per cost; closed forms (perfect action = H(prior), uninformative = 0, binary symmetric channel
+    = ln 2 − H_b(ε)) and scipy agree.
+  - **Photometric stereo**: per-pixel Lambertian normal and albedo from K ≥ 3 known lights with shadow and saturation
+    masking and a residual map; recovers a rendered sphere's normals and albedo and agrees with numpy `lstsq` on a noisy
+    pixel. Metal bit-identical.
+
+- **Streaming prosody analysis** (host-only; for AssistantApp's Actor Rehearsal Studio, whose partner voices waited for
+  a whole-line analysis before responding). Push microphone blocks of any size as they arrive; `snapshot()` at any
+  moment equals the batch analysis of the audio so far **bit for bit**, for any block partition (one sample, the
+  1,024-sample tap, random sizes) and at any prefix. Features: whole-signal RMS, zero-crossing rate, pitch mean,
+  standard deviation, min, max, p10 and p90, jitter, shimmer, voiced fraction, pause count, mean, maximum and rate,
+  speaking fraction, and spectral flux and tilt. For live use it adds voiced seconds, the f0 trend in semitones per
+  second, the p10–p90 range in semitones, and `latestFrame` (the current frame's level and pitch, for endpointing,
+  where the summary's fractions are cumulative). A pointer push takes audio straight from a tap buffer, `reset()` starts
+  a new take, and `maximumSeconds` bounds memory (later audio is counted, not analysed). AssistantApp's
+  Kalman-bridge fields are not covered.
+  - AssistantApp's spectral tilt is taken from the **first 2,048 samples only** (about 43 ms at 48 kHz: the onset,
+    often breath or room noise). It is kept as `spectralTiltFirstWindow`, pinned by a noise-lead-in test, beside a
+    whole-line `spectralTiltMean`. Filtered noise reads its filter's exact log-magnitude regression to within 0.05.
+  - The batch definitions are AssistantApp's local-DSP path, transcribed. Its autocorrelation pitch estimator
+    **fails a sine**: normalising every lag by the lag-0 energy favours short lags, so 200 Hz reads 200.84 Hz,
+    110 Hz reads 110.6–112.4 Hz depending on frame phase (up to 37 cents sharp, with jitter the tone does not
+    have), and a steady 85 Hz voice is unvoiced in about one frame in ten. It is kept as
+    `.assistantAppAutocorrelation`, so a pipeline can stream without changing a number it reports today, with
+    that bias pinned by a test. The default is **YIN** (fixed window, cumulative-mean normalisation, parabolic
+    refinement): sines from 85 to 220 Hz read within 0.05 Hz with no spurious jitter, and every frame of the
+    85 Hz voice is voiced. Its difference function is checked against `YINReference`.
+  - Not causal, by definition: the pause threshold is 0.35 × the whole signal's RMS, so a louder later stretch
+    re-labels earlier frames as pauses. A prefix's pause statistics are final only at the end of the line. Frame
+    pitch, RMS and zero-crossing rate are causal. Pinned by a test.
+  - Measured in release builds over 10 s of speech in 1,024-sample blocks:
+    - streaming costs 0.7–0.8% of real time at 16 kHz and 6.6–6.8% at 48 kHz;
+    - the worst block takes 3.9 ms against its 21 ms of audio;
+    - the snapshot at the end of the line takes 0.04–0.17 ms, where a batch analysis after the line takes 70–86 ms
+      at 16 kHz and 644–683 ms at 48 kHz.
+  - Twelve planted defects are caught:
+    - the zero-crossing carry lost between blocks;
+    - frames advancing by a frame rather than a hop;
+    - a Float sum of squares;
+    - YIN without its parabola;
+    - YIN with an overlap-dependent window;
+    - a wrong minimum pause run;
+    - the previous flux spectrum lost between blocks;
+    - the first tilt window overwritten;
+    - the trend timed by voiced index rather than frame time;
+    - the buffer trimmed for the pitch grid alone;
+    - no memory bound;
+    - the latest frame reporting the last voiced pitch on an unvoiced frame.
+
+## [1.29.0] — 2026-10-12
+
+### Added
+
+- **Room reverberation from geometry** (host-only; requested by AssistantApp's Actor Rehearsal Studio). Sabine and
+  Eyring T60 with the ᾱ > 0.2 rule, a contents term in sabins (a bare-surface model is systematically long for an
+  occupied room: the consumer's cathedral read 8.1 s from surfaces, 4.53 s with pews and congregation), air
+  attenuation, mean free path, critical distance and Schroeder frequency, with
+  their constants derived from the speed of sound. It gives `RoomFDTD` its T60 from a room's surfaces.
+  - Tested against properties that hold for any coefficients: Eyring below Sabine and converging to it as absorption →
+    0; Eyring → 0 for an anechoic room, where Sabine stays finite; T60 ∝ V; the conventional 0.057 and 2,000.
+  - Single band: evaluate per octave for a per-octave T60.
+  - `RoomFDTD`'s header now states its scale limit. At 48 kHz the spacing is 12.4 mm, about 1e9 points for a
+    15.5 × 10 × 12 m room, so it is a modal tool below the Schroeder frequency, not a full-band renderer.
+- **Consumer feedback filed** from the same adoption: a rank/direction-agreement companion for parity across
+  non-commensurate scales, an executable correlated-oracle refusal (a lineage on the parity contract), and two
+  adopter-doc notes (AVAudioEnvironmentNode is mono-only; timing tolerances belong in fractions of the tempo unit).
+
+- **Singing voice conversion** (AA Music's Seed-VC pipeline; guide in `docs/VOICE_CONVERSION_GUIDE.md`):
+  - **Anti-aliased Snake activation**: BigVGAN's `Activation1d` (2× polyphase upsample → Snake-β → 2× low-pass
+    downsample) fused into one pass.
+    - Matches BigVGAN's own PyTorch module, its Kaiser-sinc filters, a literal three-stage Double implementation and
+      a passband identity. Metal is within 6.6e−7 of the CPU.
+    - `standaloneMSL()` and `Integrations/python/anti_aliased_snake.metal` (held equal by a test), with
+      `sc_bigvgan.fuse_activations`, swap it into a PyTorch vocoder through `torch.mps.compile_shader`.
+    - Measured on Seed-VC's BigVGAN: vocoder 10.38 s → 4.59 s for 20 s of audio, output equal to 111 dB SI-SDR.
+      The activations had been about 75% of its MPS time.
+  - **Melody accuracy** (host-only): voicing recall and false alarm, raw pitch and chroma accuracy, overall accuracy,
+    octave-error share, median cents and octave slips. mir_eval's definitions, as stated; not cross-checked.
+  - **Pitch-synchronous retune** (TD-PSOLA): epoch marks from an f0 track, a time-varying ratio schedule, and
+    window-normalised two-period grains, gathered on Metal (within 1.8e−7 of the CPU's scatter).
+    - +50 cents lands within 1 cent with the harmonics on the original formant envelope (±3 dB).
+    - A ±30-cent vibrato corrected from 21.6 to 1.8 cents median.
+  - A test-side finding: an argmax autocorrelation pitch tracker reads a perfectly corrected (periodic) tone an
+    octave low a third of the time. The tests use the octave-guarded tracker.
+  - 12 planted defects across the three families are caught.
+- **Polyphonic analysis** (all instruments and voices; guide in `docs/POLYPHONIC_EDITING.md`). Six host-only
+  families, the first half of Melodyne-style polyphonic editing:
+  - **Polyphonic pitch activation**: per-pitch harmonic templates on a constant-Q axis, solved per frame by
+    `BatchedNNLS` with an L1 sparsity penalty (exact as NNLS with shifted projections). Templates use each bin's
+    own Hann main lobe and carry every partial below the axis top, with optional stretched partials (B) and three
+    brightness shapes.
+    - Two defects were found and fixed on the way: a 50-cent template made every F4 bring an F♯4; stopping at 12
+      partials turned a bright bass into a run of separate notes at its own partials.
+  - **Note event tracking**: release relative to each note's own peak (tails stay with their note at any level),
+    a 6 dB re-attack for repeated notes, dropout bridging, onset snapping to a short-STFT onset detector, and a
+    −14 dB frame-relative start gate against template ghosts. A note starting more than 14 dB below the loudest
+    in its frame is missed; stated, not hidden.
+  - **Pitch contour**: Melodyne-style centre, drift and vibrato per note. Melismata split on semitone plateaus
+    with no onset; the centre is the mean over whole vibrato cycles (measured 5700.006 cents for a 5700-cent,
+    ±40-cent, 5.5 Hz note); scoops and tails move with their note; legato boundaries cross-fade. End to end through
+    PSOLA, a vibrato voice moved up a semitone and flattened lands within 5 cents of the new centre.
+  - **Key and mode**: 9 modes (the diatonic seven, harmonic and melodic minor). Scale fit, then the tonic from the
+    mode's own triad and the bass. With no tonic evidence the rotations tie and the margin is exactly 0. The
+    AudioScore Krumhansl–Schmuckler major/minor baseline is ported unchanged.
+  - **Scale mapping**: degree-to-degree semitone maps (transpose, major → melodic minor, → Phrygian), chords
+    re-spelled; the reverse map undoes every mode pair on scale tones; chromatic collisions listed.
+  - **Transcription accuracy**: mir_eval.multipitch and mir_eval.transcription definitions with maximum (not
+    greedy) bipartite matching. Not cross-checked against mir_eval itself.
+  - Measured on synthetic songs (audio → notes → key, defaults chosen on the first, the second held out):
+    - D Dorian: onset F 0.875, F 0.72 with offsets, frame accuracy 0.86, key D Dorian.
+    - A harmonic minor (held out): onset F 0.78, F 0.61 with offsets, frame accuracy 0.79, key A harmonic minor.
+  - 12 planted defects across the six families are caught; two that first survived (the triad's third, the bass
+    term) led to tests that pin those definitions.
+- **Polyphonic editing** (the second half; guide in `docs/POLYPHONIC_EDITING.md`): moving individual notes in
+  polyphonic audio with transients, formants and duration kept.
+  - **Harmonic ownership masks** (Metal, bit-exact): each note's share of every STFT bin from its partials,
+    coinciding partials split by expected amplitude, a residual for unexplained energy, masks summing to 1.
+    - Two notes with colliding partials separated to within 0.1 dB of the ideal ratio mask built from the true
+      sources (A3 14.78 dB against 14.86; E4 11.19 against 11.18). An earlier 15 dB bar was not reachable by any
+      mask on that pair; the ideal mask is the ceiling the test now holds to.
+  - **Peak-region pitch shift** (Metal, bit-exact): Laroche–Dolson regions, each with its own ratio, with a phase
+    rotation accumulated along the peak's track, an envelope ratio for formants and a phase reset at onsets.
+    - Partials within 0.55 cents and 0.52 dB of target; one note of two moved, its old pitch ≥ 20 dB gone and the
+      other note unchanged; formants within 0.7 dB with the envelope and up to 9 dB off without it.
+  - **Polyphonic retune** (host-only composition): HPSS (transients unshifted), peaks assigned to the notes
+    overlapping each frame's window, per-note ratios, a liftered-cepstrum envelope, the shift and iSTFT.
+    - Blind on the synthetic Dorian song, using the analysis chain's own notes and key:
+      - up a semitone: re-transcribes at onset F 0.91 and reads E♭ Dorian;
+      - Dorian → Phrygian: 0.83, reads D Phrygian.
+    - Held out (A harmonic minor), defaults unchanged:
+      - down a tone: 0.69, reads G harmonic minor;
+      - to Dorian: 0.73, reads A Dorian.
+    - Clicks over a moving tone keep their timing (±0.5 ms) and ≥ 60% of their peak.
+  - Defects found and fixed while measuring:
+    - `PeakPicking.Peak.bin` is the integer bin; the refined position is `position`. Using `bin` left a bass
+      fundamental 75 cents from its note and unshifted.
+    - The normalised overlap-add divided edge frames by window weights near 0: silence before the first note came
+      out at −5.8 dB. The signal is now padded.
+    - Near-silent frames gave the cepstral envelope noisy gain ratios; it is now floored 80 dB below each frame's
+      maximum.
+    - Notes are matched to a frame by its window, not its centre, so onsets and tails don't stay at the old pitch.
+    - The default hop is N/8: at N/4 the half-bin placement error cost the transpose F 0.81 against 0.91.
+  - 11 planted defects caught, 8 in the CPU references and 3 in the Metal kernels.
+
+### Fixed
+
+- **Sung voices: vowel formants turned a note's 2nd and 3rd harmonics into notes of their own** (reported by AA Music,
+  with a formant-on/off control: frame accuracy 0.29–0.38 with formants against 0.76–0.89 without). New
+  `NoteEventTrackerReference.resolveHarmonicGhosts`: a note at 2×–6× a sounding note is removed over the frames where
+  its pitch tracks that note's at the exact ratio. Pitch is measured in short, equal windows: the upper note at its
+  own fundamental, the lower from its partials NOT shared with the upper (reading those would make a louder real
+  voice look like a ghost: 6.7 against 30.7 cents of spread). Only the ghost stretch of a note is removed.
+  - The 8-cent threshold was calibrated on single voices, where every upper note is a ghost (maximum 6.8 cents),
+    not on the two-voice scenes.
+  - On AA Music's scenes, frame accuracy before → after (no-formant control in brackets):
+    - parallel thirds 0.44 → 0.82 (0.85);
+    - held harmony 0.39 → 0.86 (0.88);
+    - crossing lines 0.42 → 0.75 (0.79);
+    - contrary motion 0.34 → 0.53 (0.79).
+  - Held out: falling sixths 0.39 → 0.66 (0.78), no regression elsewhere.
+  - Not solved: two voices an exact octave apart singing without vibrato are one voice to the spectrum and to this
+    test (0.45 → 0.47, control 0.79), and a unison parent measures noisily (0.34 → 0.38).
+  - Tried and not shipped: a source-filter re-estimation of a shared per-frame envelope. It lifted the true notes'
+    activations but could not fit two vowels at once, so the octave ghost stayed.
+  - One held-out bar was mis-specified and changed, as recorded in the test: a scene with nothing to fix cannot gain
+    0.10.
+
+- **Pitch-synchronous retune had a pitch bias of up to half a sample per period** (reported by AA Music, with a
+  synthetic-truth repro). Periods were rounded to whole samples, so the output period was biased by
+  1200·log2(P/round(P)): ±6.5 cents at 334 Hz and ±13 at 660 Hz. Grains were also placed on whole samples, adding
+  up to a sample of period-to-period jitter. Periods are now exact and each grain sits at its exact centre, with
+  4-point Lagrange interpolation; the schedule carries a fraction per grain (`[J × 4]`; this layout change is to a
+  family not yet in a release).
+  - Pitch within 0.011 cents from 110 to 880 Hz at 44.1 and 48 kHz.
+  - A ±30-cent vibrato keeps its fitted depth.
+  - Metal within 2.4e−7 of the CPU.
+  - The earlier tests used 200 Hz at 48 kHz, an exact 240-sample period: the one case that hides the bias.
+- **Harmonic sum rounded f0 before multiplying, so upper harmonics drifted away** (reported by AA Music). Harmonic
+  h is now centred at round(f0·h) instead of round(f0)·h. At 44.1 kHz with an 8,192-point FFT, 110 Hz's 10th
+  harmonic was looked for at bin 200 instead of 204. Integer f0 inputs give exactly the old result.
+
+## [1.28.0] — 2026-10-11
+
+### Added
+
+- **Event timing accuracy** (host-only by declaration): the timing half of the labelled evaluation.
+  - A Standard MIDI File reader: exact tempo-map seconds including changes; meters, with compound n/8 counted in
+    dotted quarters; markers; note-ons with running status; SMPTE division refused, malformed files refused.
+  - Onsets detected on isolated stems (spectral flux plus onset picking).
+  - A provenance tag on every label: DAW grid, author marker, stem-detected, stem-reviewed.
+  - One-to-one F-measure within a tolerance, and beat continuity CMLc/CMLt/AMLc/AMLt after Davies et al. (2009).
+    Not cross-checked against mir_eval, which is not installed.
+  - Oracles: a MIDI file written byte by byte reads back to exact beats, downbeats, markers and onsets across a
+    tempo change and a 4/4 → 6/8 change; hand-worked F-measure and continuity cases (one displaced beat costs two:
+    CMLt 0.9, CMLc 0.5); onsets recovered from a synthetic stem. Five planted defects caught.
+
+- **Drum deconstruction** (Acoustician; multitracks of acoustic kits, electronic kits and Brazilian percussion).
+  - **Batched NNLS** with a per-frame KKT certificate (max|min(h, Gh − b)|, zero exactly at the unique optimum) over
+    fixed-order coordinate descent, with warm starts. Oracles: exact recovery of a sparse code, agreement with an
+    independent Lawson–Hanson solver where constraints bind, clamped least squares exposed as non-optimal, and a
+    monotone objective.
+  - **Separation leakage matrix**: per frame, each estimate decomposed by least squares onto ALL reference classes
+    (masked Cholesky). Silent and near-silent classes are absent; near-collinear references are flagged, not
+    guessed; the artefact is summed directly. It gives which class bleeds into which stem, plus SIR and SAR.
+    Oracles: known mixing recovered exactly with an orthogonal artefact, closed-form SIR and SAR, and delayed bleed
+    counted as artefact.
+  - **Onset-aligned hit templates**: median and mean templates across aligned hits, per-hit least-squares gains and
+    residual, and a render whose gather equals the scatter.
+    - A drum machine buried in another drum, bass and noise comes out at > 20 dB SI-SDR, scored with
+      SeparationMetrics.
+    - The median beats the mean under sparse collisions (0.97 against 0.77 correlation), while the mean wins under
+      dense interference.
+    - Selection is label-free by the median per-hit residual share. The total residual was tested and is fooled:
+      the mean template absorbs the collisions.
+  - All bit-exact on Metal. Seven planted defects caught, including near-silent masking and a render read past the
+    template, caught with a guard band. Two MSL reserved words were avoided (`half`, `template`).
+
+- **Separation quality** (AA Music stem accuracy; protocol in `docs/SEPARATION_QUALITY.md`). Three families with
+  different evidential standing:
+  - **Separation metrics** (needs labels): per (stem, frame), six statistics from two sequential passes. The
+    scale-invariant residual is summed directly; the Σŝ² − (Σsŝ)²/Σs² shortcut collapses in Float on a good
+    estimate, and a test shows it. SDR and SI-SDR are computed in Double on the host, with silent reference frames
+    excluded, the SiSEC framewise median and the MDX whole-track SDR. Oracles: closed forms for orthogonal noise
+    at 0, 20 and 40 dB (to 0.01 dB), scale invariance, and 80 dB estimates.
+  - **Mixture consistency** (label-free): the residual is spread back by weights. For any true stems that sum to
+    the mix, Σ‖s′ − s‖²/w = Σ‖ŝ − s‖²/w − ‖r‖² exactly, so total error can only fall. Tested as that identity, plus
+    a case where an individual stem gets worse. AA Music's htdemucs_6s stems missed their mix by −22.6 dB.
+  - **Ensemble agreement** (label-free): over K draws, the mean and the per-frame spread D. Mean draw error equals
+    the error of the mean plus D for any truth, so averaging gains exactly D. 10·log10(E/D) flags unsure passages.
+    The documented blind spot: a bias shared by every draw reads as perfectly stable. Demucs' default shifts = 1
+    is a random draw (measured: −25 dB run-to-run on drums and vocals; shifts = 0 is bit-identical on CPU).
+  - All bit-exact on Metal; six planted defects caught.
+
+- **AA Music families** — four contracts from the consumer's `docs/SC_BEAT_MIXING_FAMILIES.md` and its
+  `PeakReview.swift`, built against its source (`BeatWarp.render`, `PersistentPeakDetector`). They are verified
+  contracts and offline batch kernels, not in-app speed-ups: the consumer's CPU renderer already takes 8.47 ms for
+  4.1 s of 12-channel audio. Its real-time path stays on the CPU.
+  - **WSOLA candidate scores**: the consumer's exact score (uncentred, signed, stride-sampled normalised overlap
+    correlation minus a distance penalty; −∞ at or below 1e−18; earliest strict maximum), plus a decision
+    certificate. The derived Float error bound B is 2γ_L + 4u + …, and a choice is "decided" only when best minus
+    runner-up exceeds 2B, so a Double host knows when the Float choice is guaranteed to be its own. Against the
+    consumer's transcribed Double loop: every score within B (worst 0.09·B), 598 of 600 choices decided, and every
+    decided choice equal to the host's.
+  - **Anchored overlap-add synthesis**: one grain schedule across every channel, the lattice phase from the stream
+    offset, edge normalisation by the actual window sum, zero where nothing covers, and the endpoint join. Metal's
+    per-sample gather equals the CPU's per-grain scatter bit for bit. Against the consumer's vDSP loop (transcribed)
+    it is within their own 2e−6 bound. Streaming chunks match a long render bit for bit away from their edges.
+  - **Beat-grid hypothesis evidence**: (period, phase, beats per bar, bar offset) scored against a novelty envelope,
+    with separate quarter, off-beat, missing, accent and drift channels. On a click track with known truth: the
+    true grid's exact values; half time's higher quarter support exposed by off-beat support 1; bar one and meter
+    identified by the accent alone; removed clicks counted; 0.1 frame-per-beat drift recovered.
+  - **Persistent spectral peaks**: the consumer's detector (gate, local maximum, upper median of the ±3…10-bin
+    ring, ≥ 10 dB excess), with identical hit counts to its transcribed loop. Adds ±r presence, so a vibrato tone
+    split across adjacent bins still counts. Selecting peaks and cuts stays with the consumer's review.
+  - All bit-exact on Metal (subnormal regime stated); 16 planted defects across the four are caught.
+  - Not built: sample-timed mix envelopes. Crossfade plus Lerp already cover the arithmetic, and the consumer's
+    real-time path rightly stays on preallocated CPU buffers.
+
+- **Stick–slip friction oscillator** (NoiseColour coverage, map §8 friction, M09 / B13). A mass–spring dragged by a
+  belt through μ(s) = s/√(s² + ε²)·(μ_d + (μ_s − μ_d)/(1 + s²/v_s²)), integrated by RK4 per contact. It returns the
+  friction force and velocity per step and carries the state for continuation; `stiffness` reports the step bound.
+  - Displacement is integrated about a host-chosen reference (`parameters(_:reference:)`, `steadySliding`): an
+    absolute Float position under the friction preload loses every per-step increment below half an ULP and freezes.
+  - Oracles: the free damped oscillator's closed form; steady sliding's growth or decay at
+    −(c/m + (F_N/m)·μ′(v_b))/2; the friction force climbing to the regularised curve's peak before slipping; and
+    convergence to the Coulomb stick–slip closed form (`coulombCycle`: period, slip overshoot x_d ± R, onset x_s).
+  - Bit-exact on Metal (+, −, ×, ÷ and √ only).
+
+- **Plate FDTD** (NoiseColour coverage, map §8 "membranes, plates", M09). The Kirchhoff thin plate
+  u_tt = −κ²∇⁴u − 2σu_t by explicit leapfrog with the 13-point biharmonic. Edges are simply supported or clamped
+  (`PlateBoundary`, odd or even ghost points), and κ is derived from E, ρ, H and ν.
+  - Its own stability bound, μ = κk/h² ≤ 1/4: M09 notes that the wave CFL bound does not transfer to plates. A design
+    beyond it is refused as `unstable(stiffnessNumber:minimumSpacing:)`.
+  - Oracles: simply supported sine modes at the scheme's dispersion relation, offset from the continuous plate by the
+    predicted O(h²) term; the clamped square's fundamental converging at second order to Leissa's Ω = 35.985
+    (Richardson 35.978); energy; bitwise mirrors; the bound shown necessary (μ = 0.26 blows up); continuation.
+  - Bit-exact on Metal for both edges.
+  - The 2-D membrane's usage entry no longer offers it for "plate" searches: a membrane is not dispersive.
+
+- **Mallet–resonator contact** (NoiseColour coverage, map §8, M09 collision). A point-mass mallet strikes a modal
+  resonator through a Hunt–Crossley contact: F = k·x^α + λ·x^α·ẋ for penetration x > 0, with α = 1, 3/2 or 2
+  (`ContactLaw` linear, Hertz or quadratic), never pulling (F ≥ 0). RK4 per strike; the force and the struck
+  surface's velocity are returned per step, and the state is carried for continuation.
+  - Oracles: linear contact time π√(m/k) and elastic rebound; the Hertz contact-time closed form and its
+    v0^(−1/5) scaling; restitution 1 − e ≈ 2λv0/(3k); energy conservation through a lossless strike on three
+    modes; the struck mode's ring frequency; continuation.
+  - Bit-exact on Metal (x^α uses only × and a correctly rounded √); up to 32 modes per resonator.
+
+- **3-D room FDTD** (NoiseColour coverage, map §8, M09). A 7-point leapfrog with loss in a box, with clamped
+  (pressure-release) or rigid (sound-hard, mirror ghost points) walls.
+  - A design beyond the 3-D CFL bound is refused as `unstable(courant:minimumSpacing:)`.
+  - Continuable state, kept in device memory as in the 2-D membrane.
+  - Oracles: sine and cosine mode sets at the scheme's dispersion relation; a rigid box's static mode; mirror
+    symmetry; continuation.
+
+- **NoiseColour Lab backlog: compositions** — three backlog items that need no new kernel, each proven by a
+  composition test (`NoiseColourCompositionTests`):
+  - Masking: `MaskingSpreadModel`, a declared Schroeder/Bark spreading model, supplies the spreading matrix, and the
+    threshold is MatMul on CPU and Metal.
+  - STFT consistency residual: STFT ∘ Inverse STFT.
+  - First-order scattering: Batched FIR, the Analytic signal envelope, then a lowpass.
+- **NoiseColour Lab backlog: 3-D VBAP** (map §24, M15). Convex-hull triangulation of the speaker sphere and the
+  triangles' inverse bases on the host in Double; the kernel finds the source's triangle and gives power-normalised,
+  non-negative gains.
+  - Oracles: the octahedron's closed form; the direction property over a sphere; dome silence below the rim.
+  - Metal is within 2.7 × 2⁻²³.
+- **NoiseColour Lab backlog: 2-D membrane FDTD** (map §8, M09). A 5-point leapfrog with loss on a clamped rectangle.
+  - A design beyond the 2-D CFL bound is refused as `unstable(courant:minimumSpacing:)`.
+  - The GPU keeps both levels in the instance's output region with a device barrier per step, so the grid is not bound
+    by threadgroup memory. The output always reads (u^{n−1}, u^n), swapping the regions after an odd step count.
+  - Oracles: pure modes at the scheme's dispersion relation; energy; mirror symmetry; continuation.
+- **NoiseColour Lab backlog: fractional Gaussian noise** (M01). Exact-covariance fGn by Davies–Harte circulant embedding:
+  host Double eigenvalues (radix-2, checked non-negative) and a bit-exact conjugate-symmetric spectrum kernel; compose
+  FFT, and use a cumulative sum for fBm.
+  - Oracles: autocovariance against γ(k) for three H; the aggregated-variance m^2H law; the eigenvalues against a
+    direct DFT.
+- **NoiseColour Lab backlog: truncated Lévy steps** (proposal 31). Power-law step lengths on [ℓmin, ℓmax], drawn by the
+  exact inverse CDF of the truncated law, with a signed or isotropic 2-D direction. Seeded and replayable.
+  - Oracles: a KS test against the closed-form CDF; the closed-form mean; bounds; isotropy.
+  - The bar is k = 4 in ℓmax. A k = 1 bar set from one typical law failed the stress battery, where lengths sit at
+    ℓmax and pow's last ULP is a full unit.
+- **NoiseColour Lab backlog: hysteresis** (map §9, lab research item 2). A Prandtl–Ishlinskii play-operator model,
+  declared and not fitted.
+  - Oracles: the exact loading curve; rate independence, bit for bit; return-point memory; closed periodic loops;
+    continuation.
+  - Bit-exact on Metal. The weight index and initial states are mutation-checked; the swapped clamp order is an
+    equivalent mutant (lo ≤ hi).
+
+- **NoiseColour Lab, batch 3: texture statistics** (M11, after McDermott & Simoncelli). Per-band envelope mean, CV²,
+  skewness and kurtosis, plus cross-band envelope correlations.
+  - Each mean is shifted to the band's first frame. A plain Σ/M of a non-dyadic constant (0.4) left rounding residue
+    that read as a full correlation; the shift makes a constant band's variance exactly zero.
+  - The same fix is applied to Track relation's envelopes.
+  - Oracles: sinusoidal and exponential envelopes in closed form; correlation identities.
+  - Bit-exact on Metal. The unshifted mean, the kurtosis normalisation and the correlation denominator are each caught.
+- **NoiseColour Lab, batch 3: track relation matrix** (map §18). Pairwise time-frequency collision, Σ min(P_i, P_j)/min(E_i, E_j),
+  and envelope co-modulation (two-pass Pearson) from per-track band powers: the measurement side of the multitrack
+  interference graph.
+  - Bit-exact on Metal. The min, the normalising track and the mean are each mutation-checked.
+- **NoiseColour Lab, batch 3: second-order Volterra filter** (M06). Linear taps plus a packed upper-triangular quadratic
+  kernel (`packSymmetric`).
+  - Oracles: Hammerstein and Wiener special cases, exact; the memoryless square's DC and 2ω lines; Double.
+  - Bit-exact on Metal. The pair index, the first linear tap and the kernel diagonal are each mutation-checked.
+- **NoiseColour Lab, batch 3: grain cloud** (map §12, M10). Granular synthesis in gather form: sin²(π(t + ½)/L)
+  windows, linear-interpolated source reads at any rate (including reverse), silence off the source, and absolute
+  sample indices.
+  - Rate-1 grains at hop L/2 reconstruct the source exactly.
+  - The parity scale counts only the grains active at one sample. Summing all grains hid defects behind grains that
+    never overlap.
+  - The interpolation, the window offset, the rate sign and the source end are each mutation-checked.
+- **NoiseColour Lab, batch 3: spatial panning gains** (map §24, M15). 2-D VBAP over a speaker ring, in
+  angle-difference form and power-normalised, with layouts checked; and Ambisonic encoding to order 2 (ACN/SN3D).
+  - Oracles: the VBAP direction property; the tangent law; exact gains on a speaker; SN3D per-order unit sums.
+  - Metal is within 4.0 × 2⁻²³. The pair search, the normalisation and an encode term are each mutation-checked.
+- **NoiseColour Lab, batch 3: spectral shape descriptors** (map §21). Spread, skewness, kurtosis (central moments in a
+  second pass about the centroid), normalised entropy, rolloff and crest per frame.
+  - Metal: five columns bit-exact, entropy within 4 ULP.
+  - Oracles: discrete-uniform closed forms; degenerate one-bin and two-bin cases; Gaussian kurtosis 3; a Double
+    two-pass.
+  - The rolloff `≥` mutant survived random data. A frame whose cumulative weight hits the target exactly now catches it.
+- **NoiseColour Lab, batch 3: sensory roughness** (map §22). Sethares' parameterisation of the Plomp–Levelt curve
+  (his `dissmeasure` constants), summed over partial pairs per frame, plus a dissonance-curve helper. A declared model
+  for comparison, not a calibrated percept.
+  - Oracles: the closed-form two-partial peak; zero at unison; minima at 2/1, 3/2 and 4/3.
+  - Metal is within 0.028 units, and the bar was tightened from 8 to 1 so the mutation checks bite. The frequency
+    choice, a constant and the pair loop are each caught.
+- **NoiseColour Lab, batch 3: bicoherence** (M13). The Kim–Powers normalised bispectrum over STFT segments, bounded
+  to [0, 1], with an input scale that keeps the triple products in range without changing the result.
+  - Oracles: quadratic phase coupling reads ≈ 1; independent phases sit at the 1/M floor.
+  - The single-segment trap (every pair reads exactly 1) is pinned as a test.
+  - Bit-exact on Metal. The conjugate, the third-bin index and the normalisation are each mutation-checked.
+- **NoiseColour Lab, batch 3: nonlinear oscillators** (map §8–9, M14). Fixed-step classical RK4 for Duffing (with
+  forcing), Van der Pol, Lorenz and Rössler. The state continues across calls.
+  - Only +, − and × with host step constants, so Metal is bit-exact even through chaos.
+  - Oracles: fourth-order convergence; the Van der Pol limit cycle; the Duffing backbone and forced resonance;
+    Lorenz's exact sign symmetry, bitwise.
+  - A 1e−6 Lorenz perturbation is rounded away in Float, because it falls along the contracting direction. The
+    sensitivity test therefore uses 1e−3, and records why.
+- **NoiseColour Lab, batch 3: oscillator bank** (proposals 17, 19, 20; FM / PM / additive). Sine voices driven per
+  sample, each with an exact 32-bit integer phase (through-zero FM included), a phase-modulation track, one-sample
+  feedback self-PM, and `interpolateTracks` for additive resynthesis of partial tracks.
+  - A NaN frequency, or one at or beyond ±fs/2, adds no phase that sample: an explicit rule in place of an
+    undefined float→int conversion.
+  - Oracles: Double phase after 2·10⁶ samples; Bessel |J_k| FM/PM sidebands; the feedback harmonic at β/2;
+    through-zero symmetry.
+  - Metal is within 3.0 × 2⁻²³ (bar 8). Dropped feedback, an ignored PM track and a phase LSB slip are each caught.
+
+- **NoiseColour Lab, batch 2: 1-D wave FDTD** (map §8, M09). Explicit leapfrog with frequency-independent loss from a
+  T60 and fixed ends. A Courant number λ > 1 is refused as `unstable(courant:maximumPoints:)`, never clamped.
+  - The output is a pickup trace plus the final two time levels, so a simulation continues across calls bit for bit.
+  - Oracles: exact d'Alembert at λ = 1; mode frequencies against the scheme's own dispersion relation (0.02%);
+    discrete energy conserved (Double 1e−12, Float 1e−4); T60 to 1%.
+  - One threadgroup per instance with both levels in threadgroup memory. Bit-exact on Metal; the step barrier, the
+    held end, the pickup index and the loss sign are each mutation-checked.
+- **NoiseColour Lab, batch 2: waveguide string** (map §7, M09). Extended Karplus–Strong: an integer delay, a two-point
+  loss filter, a loss gain from the T60 at f0, and a first-order allpass with C = sin a / sin(ω0 − a), which makes the
+  loop delay exactly the period at f0.
+  - Measured within 1e−3 cent from 110 Hz to 5.9 kHz; the textbook (1 − Δ)/(1 + Δ) is 0.2–0.3 cent off.
+  - A T60 the damping cannot reach is refused as `decayUnreachable(maximumT60:)`.
+  - Bit-exact on Metal outside the subnormal regime. The second-tap index, allpass sign and filter state are each
+    mutation-checked.
+- **NoiseColour Lab, batch 2: modal bank** (map §6, M09).
+  - Closed-form damped sinusoids, Σ a·e^(−dn)·sin(…), with an exact 32-bit integer phase per mode. A Float ω·n
+    drifts by 1e−3 rad within 10⁶ samples; this phase never drifts, so any chunking replays exactly.
+  - T60 decay, plus stiff-string, free–free bar and circular-membrane mode sets.
+  - Metal is within 1.0 × 2⁻²³·Σ|a| against a bar of 4.
+  - The first mutation run let a start-ignoring decay and a 1e−6 rad angle slip through. The parity cases now include a
+    decaying set at a non-zero start and a single full-scale sustained mode, and both defects are caught.
+- **NoiseColour Lab, batch 2: spectral bin operators** (proposal 4, map §2).
+  - Gate, contrast power |X|^p, spectral subtraction max(1 − αN/|X|, β), cross-synthesis, phase replacement or
+    seeded randomisation, and bin permutation, with mirror, rotation, seeded random and inverse builders.
+  - The modulus is a scaled hypot, ∞ beating NaN as in C: within 3 ULP of Double across 50 decades, where re² + im²
+    over- or underflows.
+  - Cross-synthesis forms the unit phasor B/|B| first; the ratio form overflowed for a tiny B under a large X.
+  - Bit-exact on Metal outside the subnormal regime, except power, which is ulp(8) and measured 2. The gate threshold,
+    gather index and phasor form are mutation-checked.
+- **NoiseColour Lab, batch 2: phase vocoder** (M03). Per-bin deviation δ = princarg(Δφ − Ω_k·Ha) against expected
+  advances computed in host Double, synthesis phase propagated at the new hop with low-energy rejection, and optional
+  basic identity phase locking (Laroche & Dolson): peaks propagate, and every other bin keeps its analysis offset from
+  its nearest peak, ties going to the lower peak.
+  - The GPU kernel is one threadgroup per channel: a per-frame peak map in threadgroup memory, then a device-memory
+    barrier between the peak pass and the locked pass.
+  - Bit-exact outside the subnormal regime.
+  - Oracles: Hs = Ha reproduces φ and the signal; a stationary sinusoid's ω̂ = 2πf and advance 2πf·Hs hold in closed
+    form; a 1.5× stretch keeps f and the level; seeded splits replay exactly.
+  - Locking cuts a gliding partial's envelope ripple 48×.
+  - The tie rule, the stretch ratio and the barrier are each mutation-checked on the kernel.
+
+- **NoiseColour Lab, batch 1: eight families for the lab's first bench** — seeded noise, group delay and nonlinear A/B,
+  the first slice the lab's `PLAN.md` asks for. `docs/NOISECOLOUR_LAB_COVERAGE.md` maps every item in the lab's research
+  material onto existing families, compositions, these new families, planned batches, or "not a family". Each family has
+  closed-form or statistical oracles, Metal parity under a measured contract, and a planted defect its tests catch.
+  - **Seeded random field.** A counter-based hash, so value i depends only on (seed, stream, i), and any block split
+    replays exactly. Uniform, signed, ±1 and exponential laws, plus Box–Muller Gaussian.
+  - **Power-law colour.** The pinned convention is PSD ∝ f^−β, so the amplitude gain is f^−β/2, with a low-frequency
+    shelf, a top taper and a DC policy. It includes a log-log fit of the slope actually achieved. Seeded noise shaped by
+    it measures back within 0.03 of β. A taper written as ½(1 + cos) was 29,645 ULP apart on Metal; cos² fixed it.
+  - **Velvet noise.** Regular-cell, Bernoulli sparse and dark-velvet pulses, all bit-exact.
+  - **Stochastic control paths.** The exact Ornstein–Uhlenbeck transition (host coefficients through expm1), a reflected
+    random walk, the logistic map and a telegraph process, all bit-exact.
+  - **Waveshaper.** Eight curves, naive or with first-order ADAA. ADAA cuts aliasing 8.4–15.4 dB. Textbook Float ADAA
+    had a 3.2e−3 precision floor from F's cancellation; exact factored divided differences take the polynomial curves
+    to 4.8e−7.
+  - **Sample representation.** A bit-depth quantiser with supplied dither, sample-and-hold and a slew limiter. SNR
+    measures 6.02·B + 1.76 dB.
+  - **Group-delay field.** τ(f) becomes an integrated, conjugate-symmetric phase table, after Apel's Giant FFT, with
+    measurement of the realised delay.
+  - **All-pass cascade.** Continuous phase and group delay in factored pole form. The textbook polynomial form put
+    CPU and GPU 3,633 units apart near high-Q poles; the factored form measures 0.97.
+
+  Before merge, the pointwise-IR census caught both pointwise families unclassified. Waveshaper is exempt: the IR has
+  no tanh, single-argument atan or log1p. Sample representation is deferred: slew is a per-channel recurrence, so the
+  entry would have to be split first. Checking that census turned up a real defect: the quantiser, hard clip, slew,
+  random-walk and power-law references used Swift's NaN-propagating min/max, while Metal's skip NaN. "Bit-exact" was
+  false for NaN input. The references now use the package ordering contract (`SLOrdering`). A hazard test pins
+  NaN → lower bound, and it fails against the old reference. The stress lab then found three more things, all now
+  fixed or stated:
+  - The slope fit's `ulp(96)` bar was the wrong kind of bound: a flat spectrum has β̂ ≈ 0, where rounding is millions
+    of ULP. The fit contract is now input-scaled by L/σ (`fitInputScale`): measured 0.82 units, held at k = 8.
+  - The float-valued bit-exact contracts now state the subnormal regime (`expectedCauses: [.denormalFlush]`).
+  - Each variant binds only the parameters it reads, at fixed slots.
+
+  All-pass gained its hazard adapter. Tiers A and B are clean for all eight families, apart from subnormal-regime
+  warnings that the contracts now state.
+
+  Catalogue 218 → 226.
+
+- **Automation evaluation — a breakpoint lane read at many times in one pass.** For ResearchControls' block editor:
+  the host's control- or audio-rate automation render, lanes drawn at pixel resolution, and an oracle for the two
+  automation defects found there (a region split changes curved automation; frequency lanes sweep linearly in Hz).
+  ResearchControls evaluates one time per call and sorts the points every time.
+  - **Shapes**, per segment: hold, linear, power (xᵖ), smoothstep, exponential (curvature k) and **geometric**
+    (equal ratios in equal times). A 20 Hz → 20 kHz sweep is at √(20·20000) ≈ 632 Hz halfway, not 10,010 Hz.
+  - **Edges:** ends hold, and equal times are a right-continuous jump. f is clamped to [0, 1], so no shape
+    overshoots its endpoints.
+  - **Region window:** a region reads the original lane through an offset and scale window. That is the slice-safe
+    pattern, because it never re-eases a cut segment. Exponential and geometric are shown to be self-similar, so
+    their exact sub-curve from a cut also works.
+  - **A defect of its own, found before landing.** The exponential shape's direct form (eᵏˣ − 1)/(eᵏ − 1) cancels
+    catastrophically as k → 0: at k = 1e−5 it was **0.7% wrong**, on CPU and GPU alike, so parity could not see it.
+    The small-curvature closed-form oracles caught it. It is now expm1(kx)/expm1(k), with
+    expm1(y) = 2·sinh(y/2)·e^(y/2), because Metal has no expm1. The accurate form can round f one ULP past 1,
+    which is why f is clamped.
+  - **Metal parity.** Hold, linear and smoothstep are bit-exact, asserted per element. The transcendental shapes
+    measured at most 4.72 × 2⁻²³·max|v| over 40 random lanes spanning the whole parameter domain, each read through
+    two windows. The contract states 8 units.
+  - **Planted defects caught:** a wrong smoothstep coefficient, and `<` for `<=` in the binary search. The second
+    survived until the parity test also read each lane through the identity window, so that reads land exactly on
+    point times. The stress adapter ran 128 hazard cases clean.
+  - `semanticcompute-workbench reference-adapter` serves it as `automationEvaluate`. Catalogue 217 → 218.
+
+- **`prove` can compare numbers.** Its check kinds were all codec-shaped (encode/decode matrix, validation oracle,
+  CBOR determinism and fuzz), so a numeric implementation could not be proven at all. ResearchControls had built an
+  `sc-adapter/1` adapter and had nothing to prove it against. A manifest's `numeric` section now names a reference
+  adapter and candidates, and compares named output fields element by element (ADAPTER_PROTOCOL.md §10).
+  - **Tolerances.** Each is exact, ULPs (float or double) or absolute/relative, and must state its rationale.
+  - **Values.** NaN, ±∞ and absence must match in kind. Shapes must match.
+  - **Refusals.** Both sides refusing counts as agreement; only one side refusing is `refusalMismatch`.
+  - **Diagnosis.** Each failing element gets a cause from SemanticCompute's divergence vocabulary.
+  - **Fuzz.** A numeric fuzz generates arguments from declared domains, with linked array lengths. It shrinks the
+    first disagreement to minimal arguments.
+  - **Signing.** Reports stay integers-and-strings only, so they still sign.
+  - **Tests.** A float reference against a correct Double candidate passes. A tail-frame bug fails on exactly the
+    partial frames, and the fuzz shrinks it to a one-sample input. Planted defects in exact comparison, in shrinking
+    and in the adapter's DC centring were each caught.
+- **SemanticCompute as a reference adapter.** `semanticcompute-workbench reference-adapter` serves family CPU
+  references over `sc-adapter/1` (ADAPTER_PROTOCOL.md §11):
+  - Frame RMS, Mid/Side, the delay estimate, Linear assignment, Onset picking, Crossfade, Colour-map apply and
+    Biquad response;
+  - `stereoWindows`, which composes Frame RMS, the delay estimate at lag 0 and Mid/Side into the stereo measurement
+    ResearchControls' block editor makes.
+
+  Each operation is tested against its family reference or a closed form, including RC's greedy-matching
+  counterexample (two pairs, total cost 0.18) and a 12-sample inverted delay.
+  `Tools/test-reference-adapter.py` runs the real binary through `prove`. A Double transcription of RC's
+  `measureWindows` passes, including over 40 fuzzed inputs. A copy without DC centring fails, shrunk to one sample.
+  The `sc_prove_port` description now mentions both.
+
+### Changed
+
+- **SemanticCompute is optimised in every configuration, Debug included.** A consumer builds this package in its
+  own configuration, so an app's Debug build compiled the CPU references at `-Onone`. The AssistantApp DICOM session
+  measured `Skeletonise3DReference` at 26.2 s in Debug against 0.3 s optimised, on the same 282 k-voxel carotid mask
+  (consumer inbox, now RESOLVED). The `SemanticCompute` target now adds `-O` in Debug. Both `swift build` and Xcode
+  put it after their own `-Onone`, and the last flag wins; both build logs were checked.
+  - **Results are unchanged.** Swift's `-O` does not reassociate or contract floating point. The full suite,
+    whose parity tests hold the references bit-exact to Metal, passes in Debug with the flag. The core run took
+    18.8 s, against 65–72 s before.
+  - **The cost is compile time.** A clean Debug build of the target takes about 150 s instead of 29 s on the
+    internal disk. A consumer whose SemanticCompute sources have not changed does not recompile it.
+    Whole-module optimisation (`-wmo`) fails in a SwiftPM Debug build, so per-file `-O` is the option.
+  - **A Debug consumer can no longer step through SemanticCompute's own frames.** No `assert`s are lost, because
+    the target has none, and preconditions stay.
+  - **Remote dependencies still resolve.** A package that depends on SemanticCompute by version or branch still
+    builds with this `unsafeFlags` setting on Swift 6.2. That was checked with a scratch package, because the
+    cborld adapter depends on it `from: "1.23.0"`.
+### Fixed
+
+- **Spatial panning (2-D VBAP): sources on or beside a speaker no longer get all-zero gains** (consumer report,
+  AASonic, 2026-10-06). The pair search wrapped a d a few ULP below zero by +2π, and the previous pair's d rounded to
+  exactly its gap and failed the strict `<`, so no pair claimed the source: 10 of 186 boundary sources went silent.
+  - Pairs now claim d ∈ [−τ, gap − τ) with τ = 4e−6 rad, which tiles the circle.
+  - A source within τ of a speaker, on either side, gets exactly 1 there.
+  - Any source left unclaimed by rounding goes to its nearest speaker.
+  - The regression test reproduces the report and fails against the old code.
+  - New, opt-in: `layout(azimuths:openArc: true)` allows one gap ≥ π (stereo, 3.0); a source in the open arc goes to
+    the nearer edge speaker. ITU 5.0 (±110°) was already a valid closed ring.
+
+
+## [1.27.0] — 2026-10-02
+
+### Added
+
+- **Skeleton branch graph — from a voxel curve-skeleton to junctions, branches and bifurcations.** Requested by the
+  AssistantApp DICOM session (consumer inbox, now RESOLVED), whose centreline was one Dijkstra path with no branches.
+  It follows the request's six steps:
+  - 26-neighbour degree classes; this is the GPU half, exact on Metal;
+  - junction blobs merged into one node;
+  - edges traced as ordered chains with anisotropic mm arc length and inscribed radius;
+  - spur pruning in simultaneous rounds, so the result does not depend on visit order, with degree-2 nodes
+    re-merged;
+  - bifurcation directions over a stated arc, pairwise angles, the parent by radius, and the Murray ratio as a
+    descriptor only.
+
+  A crossing, touching vessels or a trifurcation is flagged `ambiguous` rather than guessed. Every requested test
+  vector runs through the real pipeline (`Skeletonise3D` → EDT radius → graph), and a mirrored volume gives the
+  mirrored graph. Two defects found while building it were fixed before landing: the spur protection reached end
+  nodes and un-marked every spur, and corner triangles in 26-connectivity made self-loops inside junctions. The
+  DistanceTransform header no longer says centrelines "stay host/custom".
+- **Onset picking — novelty curve to onset events.** For ResearchControls' block editor, whose take analysis and
+  event quantise expect the host to supply transients. A frame is an onset if it is a local maximum that clears a
+  moving mean plus δ; this candidate test is the GPU half, and is bit-exact. The minimum-gap pass and weights in
+  [0, 1] run on the host, with optional parabolic refinement. Oracles: impulses, a plateau, a sub-threshold bump, NaN
+  and edge frames, and clicks at known times in noisy audio, recovered within one frame through an independent
+  energy novelty. Catalogue 214 → 216.
+- **Lattice congruence — does grid B sit on grid A's voxel lattice?** Requested by the AssistantApp DICOM session
+  (consumer inbox, now RESOLVED), which maps whole-series segmentations onto split sub-series and had three "same
+  grid?" checks with three different tolerances. From two voxel→patient affines and B's dimensions it returns the
+  integer voxel offset, the residual in mm and containment, or a typed refusal (`differentSpacing`, `rotated`,
+  `halfVoxelShift`, `offLattice`, `singular`, `nonFinite`) instead of a rounded guess. One thread per candidate,
+  bit-exact on Metal; −0 offsets are normalised on both sides. Oracles: the real 240-slice case, an oblique
+  anisotropic grid at a known offset, and a constructed violation of each rule; a planted kernel defect failed
+  parity. Catalogue 216 → 217.
+
+- **Fractional-position read — the variable-rate half of audio warping.** Catalogue 213 → 214. It reads a signal at
+  a per-output fractional source position, with linear or 4-point Hermite (Catmull–Rom) interpolation; NaN where the
+  position is outside the signal, never clamped. It completes ResearchControls' quantise path, whose warp markers
+  were left to the host: `TimestampAlign` (linear, never extrapolates) turns the markers into positions, and this
+  family reads the take there. Oracles:
+  - integer positions return the samples exactly;
+  - linear reproduces a ramp;
+  - Hermite reproduces a quadratic. The first draft's tangent used x₂ where Catmull–Rom needs x₁, and that test
+    caught it; parity could not, because both sides shared it;
+  - end to end, a click at source sample 1000 quantised to 980 lands on 980 exactly.
+
+  Metal is bit-exact over 4,000 positions including unmatched ones. Positions are exact Float sample indices below
+  2²⁴ samples, and longer signals are refused. The RC block-editor roadmap built on it is
+  ResearchControls/SC_BLOCK_EDITOR_ROADMAP.md.
+
+- **Windowed delay & polarity estimate — aligning two recordings of one source.** Catalogue 212 → 213. It computes
+  per-window normalised cross-correlation over ±L lags, with two-pass means and energies, and a host decision layer
+  that reproduces ResearchControls' `TimelinePhaseAnalysis` rules: best |r|, a parabolic vertex clamped to ±½,
+  prominence, median lag, spread, majority polarity, and minimum confidence. RC can therefore adopt it as a drop-in,
+  and the Metal lowering batches every (window, lag) of every track pair of a multi-microphone session. The two-pass
+  form is deliberate: the Double original's one-pass energy is adequate there but cancels in Float. Oracles:
+  integer delays (0, 1, 7, −5, 31) are recovered within 0.05 sample; an inverted, attenuated, DC-offset copy is
+  flagged; silence is reported as silence; a lag beyond the range is not reliable; every Float correlation is
+  within 2e−5 of an independent Double two-pass derivation. Metal is **bit-exact**, and a planted sign defect in the
+  kernel failed the suite. The same assessment of RC's block editor found a real groove-capture bug. It is recorded
+  with a reproduction in ResearchControls' SC_ROADMAP.md: captured offsets are stored in region order but applied by
+  absolute division index, so a swing captured from an odd division comes back inverted.
+
+- **"Prove this port" and signed evidence receipts (v2.0 objectives V4 and V5).** One engine, `SCProve`, takes a
+  manifest naming implementations (any language, over `sc-adapter/1`), fixtures, and optionally an oracle, an RFC 8949
+  determinism check and a schema-driven fuzz. It returns an `sc-port-report/1` with a verdict, causes, the minimal
+  disagreeing input, and a `scope` stating what ran where and what the evidence does not cover.
+  `passed-with-unavailable` is its own verdict: an adapter that could not run is never counted as passing. Three
+  surfaces share the engine:
+  - **`semanticcompute-workbench`**, a new executable, licence-gated like every other, with `prove`, `keygen` and
+    `verify`;
+  - **`sc_prove_port`**, which is **off unless the operator sets `SEMANTICCOMPUTE_ALLOW_ADAPTER_PROCESSES=1`**,
+    because it runs the commands its manifest names;
+  - **`Integrations/ProvePortAction`**, a composite GitHub Action that writes the job summary, uploads the report
+    and receipt, and fails on the verdict.
+
+  **Receipts:** `sc-evidence-receipt/1` signs the canonical form of every field with Ed25519. `sc_verify_receipt`
+  and `verify` check it offline, reporting `trusted` only against a key the caller pins. Changing any of eight fields
+  fails verification. MCP surface 26 → 28 tools. `Tools/test-mcp-prove-tools.py` drives the real binary: refusal
+  without the opt-in, a passing and a failing port, a signed receipt that verifies, and a changed verdict that does
+  not.
+  **Demo:** on cborld's real implementations the CLI returned **failed** in 12 s, with two real divergences: Swift's
+  `core-deterministic` key order, and the fuzzed `51997([1, 0])`. All 8 fixtures passed and Python was reported
+  unavailable. **Not done:** Linux signing (CryptoKit is Apple-only; `swift-crypto` would be a dependency decision),
+  packaging the new executable in the release scripts, and the demo's "fix" half, which belongs in cborld.
+
+- **The structural doctor and schema-driven fuzzing (v2.0 objectives V2 and V3).**
+  **V2 — `SCStructuralDiff`** says *why* two CBOR byte strings differ. Encoding-only causes (map key order, non-shortest
+  head, float width, indefinite length) are kept apart from data-model causes (Unicode normalisation, tag,
+  integer-versus-float, duplicate key, length, type, value, malformed). Any difference with no matching cause is
+  reported as `unclassified`, never absorbed. One zoo specimen pins each cause. The codec matrix now diagnoses
+  every consensus failure and pinned-bytes miss. Under it is a CBOR codec that keeps encoding detail and classifies
+  malformation by cause. It reproduces every RFC 8949 Appendix A example and round-trips the RFC 7049 corpus except
+  `f818`, which RFC 8949 made not well-formed.
+  Census across cborld (every fixture × adapter × advertised mode): **2 disagreements, both `mapKeyOrder`, 0
+  unclassified.** The census found a real non-conformance: Swift-CBORLD's `core-deterministic` mode sorts map keys
+  by string, where RFC 8949 §4.2.1 requires the bytewise order of encoded keys. It was confirmed independently.
+  **V3 — `SCCDDLGenerator`, `SCDifferentialDecode` and `SCShrinker`.** The core CDDL parser now reads `#6.N(type)`
+  tags. A tagged rule is refused by structured-value validation, which carries no tags, rather than checked as if
+  the tag were absent. Generation is seeded and hazard-first: boundary integers at every head width, −0, NaN, half
+  edges, combining marks, astral scalars, and over-wide heads and indefinite lengths a decoder must accept.
+  Shrinking works on the structure and descends size, then canonical form, then magnitude. Its first draft ranked
+  by size alone, could not tell 10000000000 from 4294967296 (both nine bytes), and its own test caught that.
+  **Acceptance:** a 32-bit truncation planted around the real Swift decoder was found from the envelope schema alone
+  at input 402. It shrank to `51997([0, 4294967296])` (Swift 4294967296, plant 0). An opt-in run against the real
+  decoders found three disagreements on its first try: `51997([1, 0])` and `51997([1, -1])` (Swift decodes;
+  JavaScript and Rust refuse) and `51997([0, (_ "@context")])` (the JavaScript reference refuses an indefinite-length
+  string; Swift and Rust decode). These are reported for CBOR-LD's maintainers to judge, not judged here.
+
+- **`sc-adapter/1` and the workbench host — SemanticCompute can run implementations it did not write (v2.0
+  objective V1).** [ADAPTER_PROTOCOL.md](ADAPTER_PROTOCOL.md) writes down the contract cborld's `Interop/` platform
+  already used across Swift, JavaScript, Python, Rust and a Go oracle. It covers one request per process, stdin and
+  stdout JSON, the reserved `capabilities` probe, failures split between harness and implementation, and
+  "unavailable is never a pass". Every existing cborld adapter conforms as it stands; the Go oracle was checked too.
+  The new `SemanticComputeWorkbench` library implements the host: process calls with launch, exit, output and
+  timeout classified; the codec matrix; and the validation oracle.
+  Comparison is deliberately stricter than the Python it replaces, and each rule has a test. `true` is not `1`.
+  Integers compare exactly beyond 2⁵³: the first draft rounded `9007199254740993` into a double and called it equal
+  to `9007199254740992.0`, and its own test caught that. Strings and keys compare by Unicode scalar, because Swift's
+  `String ==` would call a codec that normalised "é" correct. Duplicate keys are reported. A byte mismatch carries
+  its first differing offset from the catalogued `ByteDiff` reference.
+  `CBORLDPilotTests` runs cborld's real adapters through the host and reproduces `run.py`'s verdicts with **0
+  disagreements**: availability, all 8 fixtures (every encoding and cross-decode) and the Go oracle (63/64, 1
+  expected rejection). A planted host defect produced 4 named disagreements. The pilot is skipped, not passed,
+  without a cborld checkout and a fresh `run.py`. The library is not yet an executable or an MCP tool; that is
+  objective V4.
+
+- **The generic-IR migration has a finish line, and the pointwise 1-D families have reached it (pre-v2 P3).**
+  `PointwiseIRCensusTests` reads every pointwise 1-D family from the catalogue and requires each to be migrated, or
+  exempt with a reason, or deferred on a named decision. **7 migrated, 3 exempt, 1 deferred.** PointwiseBinary and
+  PointwiseUnary now run on the IR for every op, not three of six and three of seven. The header comment calling
+  min/max, divide, abs and the sqrt trio "MSL-only" had gone stale once the IR gained its ordering contract and
+  `.abs`. All of these, plus Lerp and the base family's 1-D addScalar/affine, run in 1-D, 2-D and 3-D. The 1-D
+  kernels are held **bit-exact** to their references on Metal and in executed C, over NaN, ±∞, ±0, division by zero
+  and sqrt's negative domain. The first run flagged `square` on 5e−20, a fixture whose result is subnormal (the
+  GPU's flush regime), not a kernel fault. A planted rsqrt defect failed both backends. Exempt: Byte diff (the IR
+  has no bitwise operators), the similarity-join filter (four outputs; C/WGSL/CUDA take one), Colour-map apply (no
+  `isnan`; WGSL may assume no NaN). Deferred: Crossfade, whose migration renames a public contract extent. The test
+  file's `SLCJIT` helper became internal so the census can execute C.
+
+- **The two display families are callable over MCP: `sc_colour_map` and `sc_biquad_response`.** MCP surface
+  24 → 26 tools. They were built for ResearchControls' waterfall and EQ curve, and the agents fixing those reach
+  SemanticCompute over MCP — the reconciliation lane showed that a merged family is not a callable one.
+  `sc_colour_map` takes NaN and ±∞ as the explicit strings `"NaN"` / `"Infinity"` / `"-Infinity"` (JSON cannot
+  carry them) and refuses any other string rather than inventing a NaN; `noData` is required, because a default
+  NaN colour is exactly the unstated policy that let two paths disagree. Both run the CPU reference;
+  CPU↔Metal parity remains package-tested. `Tools/test-mcp-display-tools.py` drives the real binary over JSON-RPC
+  and pins the semantics a consumer relies on (NaN → noData, ±∞ → ends, refusals by rule, the −6 dB low shelf
+  reading −6 dB at DC); `DocumentedCountGateTests` pins that both tools stay declared and handled.
+- **Biquad magnitude response — the curve under an EQ's band nodes, per band and composite, in dB.** Catalogue
+  211 → 212. `RBJ biquad-design` designs peaking bands only and stops at coefficients. Nothing evaluated a
+  response, and nothing designed shelves or low/high-pass, so ResearchControls re-rolled all of it for its EQ
+  curve. Bell, low/high shelf and low/high-pass follow the RBJ cookbook (Q form). The composite is the per-band
+  dB summed in band order, with a caller-stated floor.
+  **The obvious implementation was wrong, and parity could not see it.** Built first as direct-form evaluation of
+  Float coefficients, the family read **−6.0015 dB for a −6 dB low shelf at DC** and was **0.134 dB** from
+  ResearchControls' Double curve on a six-band EQ. Below a few hundred hertz, `b0 + b1 + b2` and `1 + a1 + a2`
+  cancel to O(w0²), magnifying every coefficient's rounding by ~1/w0². The GPU reproduced the error exactly, so
+  parity stayed perfect. The closed-form and external-oracle tests caught it.
+  The shipped evaluation uses the identity that each RBJ filter is a prewarped bilinear transform of an analog
+  prototype: `|H(e^{jω})|²` equals the prototype's magnitude at `Ω = tan(ω/2)/tan(w0/2)`. Those are sums of
+  squares with no cancellation, evaluated in 1/Ω² above Ω = 1 so Nyquist cannot overflow. Gaps after the change:
+  **4.5e−6 dB** to ResearchControls, **1.0e−6 dB** worst against the closed forms. A test holds the family's own
+  z-domain `coefficients()` to the response at 2e−5 dB, which is the evidence that both describe one filter.
+  Tan and pow run on the host in Double, so the device's power ratio matches the reference bit for bit. Only
+  `precise::log10` differs: measured ≤ 2 ULP on an M3 Pro, giving a derived absolute bound of
+  B·(5.34e−5 + ULP(200·B)) dB. On the mixed EQ the measured gap is 7.6e−6 dB against a bound of 1.05e−3.
+  Validation refuses f0 outside (0, fs/2), Q outside (0, 1000], |gain| > 120 dB, grid frequencies above Nyquist
+  and floors outside [−200, 0), which keeps every band within ±200 dB. A non-equivalent planted high-shelf
+  defect, a bare `log10`, and a wrong low-shelf formula on both sides each failed the suite.
+- **Colour-map apply — values to 8-bit RGBA through a map of stops, with an explicit NaN colour.** Catalogue
+  210 → 211. Nothing in the catalogue went from a value to a colour: `Spectrogram display` stops at a normalised
+  [0, 1] magnitude, so every consumer re-rolled the last step. ResearchControls re-rolled it twice, as two
+  different algorithms, and on NaN they disagree outright: its CPU waterfall paints a NaN bin with the **last**
+  stop (Swift's `min(max(NaN, 0), 1)` passes NaN through, and every stop comparison is then false), while its
+  Metal waterfall paints it with the **first** (Metal's `clamp(NaN, 0, 1)` is 0, measured on an M3 Pro). The
+  family pins one rule for each case. NaN takes a `noData` colour the caller must state; there is no default.
+  ±∞ take the end colours. A degenerate range sends every non-NaN value to the bottom instead of dividing by
+  zero. A value exactly on a stop takes the stop below it when stepped. Each channel is rounded with ties away
+  from zero. Stops are validated, never repaired. There is no LUT, so there is no resolution or texel-addressing
+  error; a caller that still builds a texture LUT is told to sample texel centres.
+  Metal is **bit-exact** to the reference across three maps (including a hard edge and a single stop), both
+  interpolations, both directions, three ranges (including a degenerate one), 4,096 random values and the
+  hazards. The fixtures are hand-checkable colours, not outputs of the reference, so the reference does not
+  vouch for itself. Two planted defects — `floor` for `round`, and the NaN test removed — each failed the suite.
+  Hand-written MSL rather than the generic IR: the IR has no `isnan`, and WGSL lets an implementation assume NaN
+  never occurs, which is the wrong backend for a family whose point is a NaN rule.
+- **The migration pattern generalises — and migrating fixed a latent bug.** LeakyReLU was chosen for being
+  ordinary, which made it a poor test of generality on its own, so three families were migrated for being
+  *different*: `QuantiseTransition` (four scalars, NaN through `fmin`/`fmax`, `round` near signed zero),
+  `SoftMaskRatio` (two inputs, `pow`) and `ComplexPolar` (op-parameterised, `sqrt`/`atan2`/`log10`). All three
+  reach their CPU references on the generic IR.
+  **The headline: the shipped `QuantiseTransition` kernel loses the sign of zero.** It uses Metal's bare `round`,
+  which returns +0 for every input in (-0.5, -0]; its own reference returns -0, so for an input of -0.0 the
+  hand-written kernel answers `0x00000000` where the reference answers `0x80000000`. Nobody knew, because the
+  comparison that would have caught it used `==`, under which -0 equals +0. The IR routes `round` through
+  `sl_round`, which exists to keep the sign, so the migrated kernel matches exactly. Numerics each hand-written
+  kernel had to get right individually are centralised in the emitter and inherited by every migrated family —
+  the strongest argument for migration so far.
+  **`ComplexPolar` had never been parity-tested**, only compiled, and its hand-written kernel was already 1 ULP
+  from its reference. Phase is 1-ULP-bounded on *either* route because Swift and Metal use different `atan2`
+  implementations; at ±π the IR's `precise::atan2` returns the correctly rounded π (`0x40490FDB`) where the
+  reference returns it rounded toward zero. Migration moves which element is off by one; it does not widen the
+  bound. `magnitude` is bit-exact.
+  **Measured costs.** The IR has no `log10`, so `magnitudeDB` is spelled `log(m)·(1/ln 10)`: two roundings where
+  one would do, costing at most **2 ULP** on the fixture. And a **fourth migration rename** that LeakyReLU,
+  whose input was already `in0`, could not reveal: an input buffer named like a coordinate must be renamed.
+  `QuantiseTransition` and `SoftMaskRatio` name theirs `x`, so completing their migration means renaming a
+  *public contract* input. `QuantiseTransition` has since done so (see Removed); `SoftMaskRatio` has not, which
+  is why it is not yet registered in `ContractKernelAgreementTests`.
+
+### Changed
+
+- **SoftMaskRatio and Crossfade use the canonical 1-D binding names — contract, hand-written lowering and generic
+  kernel alike (ROADMAP_V2 D2, P4).** **Breaking for anyone who binds these kernels' buffers by name:**
+  - SoftMaskRatio: `x`/`y`/`count` → `in0`/`in1`/`length`;
+  - Crossfade: `count` → `length` (`a`/`b` unchanged).
+
+  The Swift API is unchanged, so source callers are not affected: `SoftMaskRatioRuntime.mask(x:y:count:…)`,
+  `maskMSL(count:)` and `crossfadeMSL(count:)` keep their labels. AssistantApp, which reaches SoftMaskRatio only
+  through the runtime, was checked. The rename made two things possible:
+  - Crossfade gained a generic kernel (`CrossfadeKernel`), held to the family's own input-scaled contract on Metal
+    and in executed C, with its pinned endpoints exact;
+  - both families joined `ContractKernelAgreementTests`.
+
+  The pointwise 1-D census is now 8 migrated, 3 exempt, none deferred.
+
+### Removed
+
+- **`QuantiseTransitionLowering.quantiseMSL(count:threadgroupSize:)` — the first hand-written lowering retired.**
+  **Breaking, in three ways:** a public function is gone; the family's contract now names its input and extent
+  `in0` / `length` instead of `x` / `count`; and `quantiseKernel()`, which has been public and **2-D**
+  (`pointwise2D`, bound by `width` / `height`) since v1.0.0, is now 1-D and bound by `length` — a caller that
+  dispatched it with `width` / `height` must bind `length` instead. No caller outside this repository was found.
+  Nothing else is lost: a caller who tuned the threadgroup through `quantiseMSL(threadgroupSize:)` gets the same
+  control from `SLMetalEmitter.emit(_:width:height:depth:threadgroupSize:)`. The hand-written kernel was
+  the one with the signed-zero bug above, and it had been kept beside a generic kernel that was right, so the
+  family carried two lowerings, one known wrong. `quantiseKernel()` is now the only lowering: 1-D, with
+  `SL.clamp` (emitted as the explicit `fmin`/`fmax` composition, whose NaN and inverted-bound behaviour the
+  stress-resume table pins) and `sl_round`. A duplicate generic kernel added during the migration work is folded
+  into it. Every test that ran the hand-written kernel now runs the survivor, with no loss of coverage: its
+  parity test ran the same 4,096 values as the generic one, the NaN/inverted-bound table keeps every row, and
+  the source-contract check moved to the surviving kernel. The signed-zero test now asserts the `sl_round`
+  spelling in the emitted source — so a regression to bare `round` fails without a GPU — and its fixture gained
+  −0.2, a value that *rounds* to −0, where before it only touched −0 itself. `QuantiseTransition` joins
+  `ContractKernelAgreementTests`.
+
+### Fixed
+
+- **A buffer named like a coordinate produced uncompilable source while emission reported success.** In 1-D the
+  emitters synthesise `x` as the coordinate; a kernel with an input *buffer* called `x` got both declared in one
+  scope, and Metal refused it at pipeline creation — "redefinition of 'x' with a different type". The emitters
+  only checked body *locals* and *value* bindings against coordinate names, never buffers, so emission
+  succeeded and an emit-only test passed on invalid output. `SLBackendABI.derive` — the single classification
+  point for C, WGSL and CUDA — and the Metal emitter now refuse such a buffer with
+  `coordinateNameCollision`, naming the buffer and saying to rename it. No existing kernel was affected: all
+  1,547 prior tests passed with the refusal in place.
+- **Every ABI error was reported as a texture problem.** C, WGSL and CUDA each caught any `SLBackendABI.ABIError`
+  and rethrew "texture bindings are not supported", so an unsupported dimensionality already surfaced as a
+  texture fault, sending an author looking for a texture they never declared. They now report the actual
+  cause. Found while adding the collision error, which the old catch would have mislabelled the same way.
+
+- **The README's stated version was stale through two releases, and nothing checked it.** It said 1.24.0 while
+  `SLVersion` was 1.26.0. The family and tool counts around it were gated; the version was not. That falsified the
+  manifesto's principle 9 ("a documented number is a tested number") in the act of writing it down.
+  `GovernanceGateTests.readme_version_matches_version` now pins it to `SLVersion` (count-asserted, so rewording
+  fails loudly), and `release.sh` bumps it beside the AGENTS.md line (dry-run verified).
+
+### Release packaging
+
+- **The workbench ships with the release.** `Tools/dist-sign-release.sh` now builds `semanticcompute-workbench`
+  universal, Developer-ID signs and notarises it, holds it to the fail-closed and release-canary licence gates
+  beside the other executables, and publishes `semanticcompute-workbench-macos-universal.tar.gz` (16 assets, in
+  `SHA256SUMS.txt` and the post-publication byte check). Both gate scripts gained `--workbench`; the negative gate
+  passes against a local commercial build (exit 3, names `SEMANTICCOMPUTE_LICENCE_KEY`). `install.sh` installs it
+  when the release lists it, so installing an older release still works. macOS only: receipt signing uses
+  CryptoKit, which Linux builds compile out. The signing and publishing path itself has not run; the next
+  release is its first execution.
+- **The installer pinned 1.24.0 through 1.25 and 1.26.** `Distribution/install.sh` downloads the release it names,
+  and `sync-dist-metadata.sh` publishes it unchanged, but `release.sh` never bumped it. Publishing 1.26 would
+  have shipped an installer that fetched 1.24. `release.sh` now bumps it (verified on a copy),
+  `GovernanceGateTests.installer_version_matches_version` pins it to `SLVersion` (a planted stale pin fails), and
+  it now says 1.26.0. The published installer still says 1.23.0, which matches the newest published release.
+- **Release tooling follows the repositories to the `entertrainmentuk` organisation.** The repositories moved from
+  the `entertrainment` user account; `4e95a18` updated the URLs but not the release paths. The release, collection
+  and sync scripts, the installer, the MCPB manifest and the install instructions now name `entertrainmentuk`, and
+  the sync script accepts a dist clone made before the move. The container image moves to
+  `ghcr.io/entertrainmentuk/semanticcompute-mcp`, because tag CI running in an organisation repository cannot push
+  to the user's namespace; the published 1.23.0 image stays where it is. The MCP Registry name
+  (`io.github.entertrainment/semanticcompute`) and the SBOM PURL are published identities and are unchanged.
+
+### Documentation
+
+- **MANIFESTO.md (draft) and a rewritten ROADMAP_V2.md.** The manifesto writes down ten principles the codebase
+  already enforces, each beside the incident that taught it, plus what SemanticCompute will not become.
+  ROADMAP_V2 adds three things to the 2026-09-18 thesis. A status audit against `main` shows that
+  floating-point diagnosis is built, while structural causes, the adapter protocol, "prove this port" and signed
+  receipts are not, and CI is down at the account level. Six pre-v2 objectives for the 1.x line each have a test
+  for done. Five v2.0 objectives are phrased as what a user can do. The document proposes that 2.0 means the
+  evidence-layer product, and that the generic-IR migration is pre-v2 work; that, the SoftMaskRatio rename and
+  the manifesto itself await Douglas's decision. ComplexPolar (all three ops) joins `ContractKernelAgreementTests` —
+  its contract already used the canonical binding names — leaving SoftMaskRatio as the only unregistered
+  generic kernel (objective P4).
+
+## [1.26.0] — 2026-09-27
+
+### Added
+
+- **`Tools/release.sh` bumps the `AGENTS.md` released line in lock-step**, alongside `SLVersion`,
+  `server.json`, the SBOM and the verification report. The 1.26.0 cut is why this exists: the gate added in
+  this same release pins that sentence to `SLVersion`, so bumping the version broke it and the cut refused.
+  The gate was right and the script was incomplete — a release that leaves a manual edit behind is a release
+  that eventually ships with the sentence an agent reads first naming the wrong version. Second instance of
+  this shape in two releases, after the verification report; both are now automatic and both verify the write
+  landed rather than assuming it.
+
+- **The contract/kernel extent reconciliation, and a gate so the drift cannot recur silently.**
+  `LeakyReLUFamily.semanticContract` declared its extent as `count` while `LeakyReLUKernel` declared `length`
+  — two descriptions of one family that disagreed, with nothing comparing them. The contract now says
+  `length`, the name `SLBackendABI` owns and every emitter requires.
+  **The mismatch predated the migration.** The contract already declared a `count` extent binding that
+  `LeakyReLULowering.applyMSL` never binds, because that kernel bakes the element count into its source string
+  instead. A contract describing bindings the lowering does not have is a contract nobody can rely on; the
+  migration only made the existing disagreement visible.
+  **This is not a rename campaign.** The catalogue has **fourteen** distinct 1-D extent names — `count`,
+  `bins`, `numPairs`, `sampleCount` and the rest — because families name for their domain, and `bins` says
+  more than `length`. Nothing here renames a family that stays on a hand-written lowering. Giving up the
+  domain name is the cost a family pays *when it migrates*, and it is now stated in `AGENTS.md` alongside the
+  other two migration renames.
+  `ContractKernelAgreementTests` holds every migrated family's contract and generic kernel to each other:
+  same binding names, canonical extent present, same form. Its first run found a second asymmetry —
+  the kernel binds the coordinate `x`, which a contract correctly does not declare, because coordinates come
+  from the dispatch grid rather than the argument list. The test now mirrors `SLBackendABI.derive`'s own rule
+  instead of forcing the contract to describe a parameter that is never passed. Mutation-tested by reverting
+  the extent to `count`, which fails both checks with the diagnostic naming the missing canonical extent.
+
+- **LeakyReLU executed on three backends, and a portability defect that only execution could find.**
+  The migrated family now runs, not merely emits: on **Metal** (GPU), on a **real WebGPU device** via
+  `Tools/WebGPUParity/wgsl_run.py`, and as **C compiled by clang and executed**. All three match the CPU
+  reference bit-exactly — pointwise with no accumulation, so exactness is claimed rather than a tolerance.
+  These are firsts: no 1-D kernel had ever reached a device through the WGSL or C backends, because every
+  emitter refused dimensionality 1 until the guard was lifted.
+  **The defect.** The kernel indexed with `b.gid`. Metal declares a real `gid` parameter, so it passed Metal
+  parity and every surface check — the emitted WGSL contained `@compute`, the extent and the loop. It then
+  failed to compile on a device: *"no definition in scope for identifier: `gid`"*, because WGSL names the
+  coordinate `x`. `b.x` is the canonical coordinate every emitter synthesises and the portable choice. Emitting
+  source proves a guard is lifted; only running it proves the emission is correct, and that distinction was not
+  academic here. The portable form is now pinned for the non-Metal emissions so the leakage cannot return
+  silently on the backends that are hardest to execute locally.
+  **CUDA is deliberately not claimed.** Executing the C exercises the exact expression lowering CUDA uses —
+  `SLCUDAEmitter` reuses the C backend's arithmetic printer verbatim — which is rung 2 of `CUDA_RUNNER.md`'s
+  ladder. Nothing here compiles with NVRTC or launches on a GPU, so rung 4 is untouched and no "CUDA executed"
+  claim follows. Reaching it needs NVIDIA hardware this host does not have.
+
+- **Comparison and logical operators in the kernel DSL**, and **LeakyReLU migrated to the generic IR** as the
+  first family to take the route the 1-D lift opened.
+  The DSL exposed `+ - * /` but nothing for `==`, `<`, `&&`. That was not merely missing sugar: `SL.binary`
+  derives its result type from its OPERANDS, so `SL.binary(.equal, uintA, uintB)` built a comparison typed
+  `uint`, which the legaliser correctly rejects. The only generic helper available produced an **illegal node**
+  for every comparison, so each condition had to be hand-written as `.intrinsic(op, args:, type: .bool)`.
+  A conditional is not exotic in a kernel, so its absence was a quiet tax on every family that might have used
+  the generic IR. `SL.compare` fixes the result at `.bool` regardless of operand type, and each operator ships
+  **three** overloads rather than two — `SLSymbolicExpr` refines `SLExprConvertible` and `SLExpr` conforms to
+  both, so without the more specific `(SLSymbolicExpr, SLSymbolicExpr)` overload every symbolic comparison is
+  ambiguous. That is the same latent-ambiguity shape the arithmetic operators were already anchored against.
+  **The migration, and what it cost.** LeakyReLU was chosen because it is ordinary — pointwise1D, one writable
+  output, dense Float, a four-line Metal body — so its cost is roughly the cost of the ~117 families that share
+  that shape. Three renames, all small and all recurring: the extent becomes `length` (the generic 1-D ABI owns
+  that name, while the family's contract still says `count`), the body local `x` must be renamed because the
+  emitters synthesise `x` as the coordinate, and the ternary becomes an `ifElse` because the IR has no select.
+  Reconciling the contract's extent name is the real work in a catalogue-wide migration; the kernel bodies are
+  short.
+  **What it gained.** The hand-written kernel bakes the element count into its source, so every distinct length
+  is a distinct shader to compile; the IR version reads `length` as a binding, so one kernel serves every
+  length — and it emits for portable C, WGSL and CUDA as well as Metal, which a Metal source string never
+  could.
+  The IR kernel lives **beside** the hand-written lowering rather than replacing it, which is what lets the
+  tests hold both to the same CPU reference. Comparing the two lowerings only to each other would show that
+  they agree, which is the failure this project has already been bitten by — a defect sitting identically in
+  reference and backend while parity stayed green.
+
+- **All four emitters now accept 1-D kernels**, opening the generic IR route to **134 of 227 form
+  declarations** in the catalogue — pointwise1D 117, reduction 13, gather1D 2, scatter1D 2. Until now every
+  emitter refused dimensionality 1 by an explicit guard, which is why 172 families hand-write Metal source
+  strings and reach Metal only: the generic route was closed to them by construction, not by choice.
+  Everything below the emitters already anticipated this. `SLBackendABI` names the 1-D extent (`length`) and
+  coordinate (`x`), and `defaultThreadgroupSize` already had a `case 1` returning (256, 1, 1). Only the
+  emitters refused.
+  Per backend: **Metal** takes a scalar `gid` (there is no `uint1`, and `.x` on a scalar is invalid), bounds
+  on `length`, and synthesises no `y`; **C** emits a single flat loop over `length` instead of nested ones;
+  **WGSL** recovers `x` only and uses a (64, 1, 1) workgroup; **CUDA** omits the `y` prologue and bounds on
+  `length`. `length` was prepended to Metal's `extentOrder`, which is slot-safe — a 2-D/3-D/4-D kernel never
+  declares it, so the ordered pass skips it and every existing binding index is unchanged.
+  Proven, not assumed: the IR-emitted 1-D Metal kernel for CSR reachability's relaxation pass agrees with the
+  **CPU reference** element for element — the same reference the hand-written kernel is held to, rather than
+  against the hand-written kernel itself, which would only show that two lowerings agree with each other.
+  A 2-D control through the same builder and the same `forRange` isolates the change to the dimensionality
+  guard rather than the IR, the builder or statement handling.
+  **A separate limit remains and is now pinned where it lives:** C, WGSL and CUDA each emit exactly one
+  writable output, a documented pre-existing rule ("a second output would silently vanish from the launch
+  signature") that has nothing to do with dimensionality. Metal has no such limit and takes the two-output
+  relax pass. Recorded so it is not mistaken for unfinished 1-D work.
+  The test that asserted 1-D refusal is replaced rather than deleted, with strictly more coverage: a 1-D
+  kernel emits when it declares `length`, and is refused with `missingExtentBinding("length")` when it does
+  not — a diagnostic that tells an author what to add, where `unsupportedForm` only said the door was shut.
+  That difference is the migration cost for a 1-D family, stated once.
+
+### Fixed
+
+- **`AGENTS.md` said the released line was 1.24.0 through two releases**, while `SLVersion`, the CHANGELOG's
+  top heading and the latest tag all said 1.25.1. Corrected, and now gated: the sentence an agent reads first
+  to learn what this repo *is* must name `SLVersion.string`.
+  The gate is anchored to `SLVersion` rather than to `git describe` deliberately. A test that shells out for
+  tags passes vacuously in any shallow or tagless checkout — CI clones, containers, archive exports — which
+  is the failure this repo keeps rediscovering: a check that cannot apply, reported as an answer. `SLVersion`
+  is in the package, always present, and `release.sh` moves it in lock-step with the tag it prints. Since the
+  CHANGELOG top heading is already pinned to `SLVersion`, this closes a three-way chain:
+  AGENTS.md ↔ SLVersion ↔ CHANGELOG.
+  Worth noting what this says about the gates added a day earlier: they tied the family and tool counts in
+  that same paragraph to their sources, and walked straight past the version in the sentence before them.
+  Mutation-tested both ways — a wrong version, and a reword that stops the pattern matching.
+
+## [1.25.1] — 2026-09-26
+
+### Fixed
+
+- **`Tools/release.sh` now regenerates `docs/verification-report.html` after the version bump.** The report
+  embeds the version, and the suite asserts the committed artefact equals the generator's output — so
+  bumping `SLVersion` made it stale *at the moment the suite checked it*. That is not hypothetical: it
+  failed the real 1.25.0 cut on a one-line difference and needed a manual `SC_UPDATE_REPORT=1` pass
+  mid-release, which is exactly the kind of step that gets skipped under time pressure and ships a report
+  naming the previous version. The regeneration sits between the metadata bump and the suite, so the sync
+  test still has something to check rather than being bypassed, and it **verifies the write landed** — a
+  generator that silently produced nothing would otherwise leave the old version in place and fail the
+  suite below with a confusing complaint about drift it had just been asked to fix.
+  Proven against the failure it addresses: the report was set to a wrong version by hand, and the script
+  repaired it before the suite, which then passed. The regenerated file came back byte-identical to the one
+  v1.25.0 shipped, so the generator is deterministic and the step adds no churn to a clean tree.
+
+## [1.25.0] — 2026-09-26
+
+### Added
+
+- **Gates for the three figures that drifted silently this week.** Every count a document states about the
+  size of the substrate is now tied by test to the thing it describes: family counts in `AGENTS.md`,
+  `README.md` and `MCP.md` against `KernelFamilyCatalogue.all.count`, and MCP tool counts against the tool
+  list the server actually declares. These drifted three times in a week — `AGENTS.md` claimed 194 families
+  against a catalogue of 199 and stayed wrong through two additions that widened the gap, a merge left the
+  prose on one branch's count and the catalogue on another's, and the tool count sat at 20 through the
+  release that made it 24. None of it conflicted, because git protects the pinned test count and merges
+  prose cleanly. The counts are not decoration: `AGENTS.md` is what an agent reads to decide what this repo
+  *is*, and a low count in `MCP.md` invites a consumer to rebuild something that already exists.
+  Each check asserts **how many figures it found** as well as their values, because a regex that quietly
+  stops matching after a reword would otherwise pass vacuously — the same defect the figures keep falling
+  into. Mutation-tested all three ways: a wrong family count, a wrong tool count, and a reword that makes
+  the pattern stop applying.
+- **`Tools/release.sh` refuses to cut a release while `[Unreleased]` holds notes.** Its existing check
+  compares the first *versioned* heading and skips `## [Unreleased]` entirely, so it passed with release
+  notes stranded above it — and it did: v1.24.0 was cut with eleven families and a bug fix sitting in
+  `[Unreleased]`, and tagging would have shipped every one of them undocumented. `GovernanceGateTests` did
+  not catch it either; it enforces at most one `[Unreleased]` heading and strictly descending versions,
+  neither of which fires on this shape. A release whose notes do not describe its own tree is the defect the
+  CHANGELOG exists to prevent, told by the CHANGELOG itself.
+- **The reconciliation lane's MCP reachability is pinned**, so a family added for a consumer that speaks only
+  MCP cannot again be declared done while unreachable. Deliberately a named list rather than a blanket rule:
+  most families legitimately have no tool, and requiring one for all of them would be a worse answer than
+  naming the lane that needs it. It checks both halves — a tool declared without a handler would be listed
+  and then refuse.
+
+- **The reconciliation families are callable over MCP.** `sc_similarity_join_filter`, `sc_token_diff` and
+  `sc_csr_reachability` expose the three families added for the MacResilience lane, plus
+  `sc_reconciliation_lane`, which composes them as one bounded operation. MCP surface 20 → 24 tools.
+  This closes a gap between two things that had quietly come apart: the three families passed every
+  checkpoint in the project's bar — CPU reference, contract, legality, lowering, parity, catalogue — and
+  were still **unreachable** by a consumer that speaks only MCP, because none of the bar's checkpoints is
+  "callable across the process boundary". Merged source is not a callable capability, and the package
+  tests could not see it, since they import the library the tools were missing from.
+  The composite is the part that matters for safety rather than convenience. Four of the lane's stages
+  carry an abstention status, so a host wiring three separate tools has to get every status check right to
+  stay safe; here the substrate owns the composition. A pair reaches `candidates` only if EVERY stage
+  returned valid, and anything that abstained is counted in `omitted` by reason and carries no numbers at
+  all — so a caller cannot rank on a value that was never measured. Over-generation is spent exactly once,
+  in the exact verifier, which is asserted rather than tolerated.
+  Verified across the real process boundary by `Tools/test-mcp-reconciliation-tools.py`, which drives the
+  binary over JSON-RPC and pins the two properties a consumer handshake should probe: a `bandExceeded` pair
+  reports the sentinel and never 0 (which this family documents as *identical*), and a **reversed dependency
+  graph returns status `valid` with a plausible closure to a different question** — forward reaches 3, reversed
+  reaches 1, and the differing counts are the only signal. Reported by the MacResilience session.
+
+## [1.24.0] — 2026-09-26
+
+### Security
+
+- **v1.23.0's MCP server served its catalogue, zoo, build identity and prompts without a licence.** Its `tools/call`
+  checked out an entitlement, but `resources/read` (`semanticcompute://families`, `…/zoo`, `…/version`) and
+  `prompts/get` did not. This was proven by running the exact published bytes, checksum-verified against the release's
+  own `SHA256SUMS.txt`, with no key: every MCP binary (macOS universal, Linux x86-64 and AArch64, the `.mcpb`) and the
+  `ghcr.io/entertrainment/semanticcompute-mcp:1.23.0` image on both architectures served the family catalogue
+  (165 KB), the zoo, the build identity and the prompt bodies. The same run showed the v1.23.0 `semanticcompute-parity`
+  (exit 3) and `semanticcompute-live` (HTTP 402) refusing on every platform. The four MCP release assets were
+  withdrawn from the public v1.23.0 release, whose notes now say why; the container image is superseded by this
+  release's. The gate itself is fixed below (Added).
+- **Nothing else executable is public.** An audit of every public surface of the account found only documentation,
+  evidence, notices, SBOMs and checksums besides v1.23.0's release assets. Checked: all three public repositories'
+  entire histories (no archives or binaries ever committed, and no SemanticCompute source), every dist release, the
+  anonymous container registry (only `semanticcompute-mcp`, and only for v1.23.0), gists (none) and Actions artifacts
+  (expired Pages deployments only). The source repository is private.
+
+### Added
+
+- **The licence gate now covers every shipped executable and every content-serving MCP method.** Two holes closed:
+  the MCP served `resources/read` (`semanticcompute://families`, `…/zoo`, `…/version`) and `prompts/get` for free
+  while `tools/call` was gated — the catalogue is the same product either way — and `semanticcompute-metrics-monitor`
+  had no checkout at all, having been added after the gate was written. Discovery (`initialize`, `ping`, the `*/list`
+  methods) stays deliberately open: a client must be able to see what exists before it can buy a key. The monitor
+  checks out before AppKit starts, so a refusal is stderr + exit 3 like the other executables rather than a
+  half-launched menu-bar item. `GovernanceGateTests` now holds every `.executableTarget` to the rule — depend on
+  `SemanticComputeLicence` and call `SCDistributionLicence.checkout` — because this failed by ADDITION both times,
+  not by edit; the gate was mutation-tested (removing the monitor's call site fails it).
+  `Tools/test-distribution-licence-gate.py` gains `--metrics` and now asserts the resource and prompt refusals
+  alongside the tool-call one, and that `resources/list` still answers. All of this is inert in a source build
+  (`#if SC_COMMERCIAL_DISTRIBUTION`), so local development and our own builds are unaffected.
+- **The Live container image is licensed by default.** `Integrations/SemanticComputeLive/Dockerfile` built
+  `semanticcompute-live` with no `-DSC_COMMERCIAL_DISTRIBUTION`, so the build `LIVE_VERIFICATION.md` documents
+  produced a verification server that ran for free — unlike the published MCP image, which has always set the
+  flag. No such image is pushed to any registry, so nothing shipped unlicensed. The gate is now on unless it is
+  asked off (`--build-arg SC_LICENCE_GATE=off`, for an internal deployment that must never be distributed), and
+  the image records which it is in a `uk.co.entertrainment.semanticcompute.licence-gate` label.
+
+- **Per-frame validity for `BandedDTW`** (`distances(… queryValid:templateValid:)`, `distancesMSL(… validity:)`), the
+  Perception-Action Trainer's open request. An invalid frame is REMOVED from its sequence: no cost, not an alignment
+  target, not counted in the normalising length — so one refused frame (NaN from the masked derivative or gap fill)
+  no longer makes the whole distance NaN, and zero-filling, which would change the curve DTW compares, is not needed.
+  A sequence with no valid frame returns NaN. Passing no mask leaves the arithmetic, and its bit-exactness,
+  unchanged (pinned by test). Tier A (120 programs) and a new tier B adapter are clean in full mode.
+- **Input-scaled contracts for four more families**, each K measured with `StressMeasureTests` over the full ladder:
+  RBF interpolation (K = 4 on the terms' L1 norm, worst 4.5% of the bound), spectral peak picking (K = 512 on the
+  spectrum's magnitude, 25%), symmetric 3×3 eigenvalues (K = 32 on the matrix norm, 25%) and spectral flatness
+  (K = 16 on max|log(m + eps)|, 13%). Each replaces a fixed bar that the stress ladder broke: an eigenvalue that
+  cancels to zero beside entries of 1e8 carries a norm-sized error, and flatness is exp of a mean of logs, so its
+  relative error is set by the size of those logs, not of the magnitudes.
+- **A stated trig-argument domain for the moiré grating** (`maxTrigArgument` 1e5, `maxOffsetAndPhase(…)`). Metal's
+  and libm's `sin`/`cos` agree to 2⁻²³ up to about 1e5 and then part company in argument reduction; hazard offsets
+  drove the argument to 1e37 and read 0.58 against 0.34 on a [0, 1] luminance. The stimulus this family generates
+  runs a few cycles per degree, so the domain is where it lives; its adapter now saturates into it.
+- **`SLGPURunner.runSingleDispatchUInt32(program:inputs:constants:outputs:)`**, the public exact-integer dispatch:
+  named UInt32 inputs, constants and outputs with no lossy trip through the Float runner, `nil` when Metal or setup
+  is unavailable so a consumer can fall back to its CPU reference (`STRUCTURED_DATA.md`, "Consumer runtime
+  bridge"). Committed on 2026-09-13 on a side branch (`codex/cborld-1.22.0`, `ea0b3d9`) that never reached `main`,
+  although the CBOR-LD adapter (`CBORLDSemanticComputeProvider`) calls it in four places; integrated here with its
+  test.
+- **Five families for motion analysis** (catalogue 194 → 199), built from the gaps the Perception-Action Trainer's
+  upgrade study found (`SEMANTICCOMPUTE_UPGRADESPAT.md` in the app). Each has a CPU reference, a semantic contract, an
+  MSL lowering and a bit-exact parity contract that its GPU test holds, plus catalogue, usage-guide, symbol-index,
+  compile-all, tier A and tier B entries; every one is clean in tiers A (full ladder), B (quick and full) and D.
+  - **Banded dynamic time warping** (`BandedDTW`): DTW distance for every (query, template) pair of multichannel
+    sequences, one thread per pair, Sakoe–Chiba band, Euclidean or squared frame costs (stated as different
+    metrics), length-normalised to match the app's `MovementDTW`, which a verbatim transcription pins. min propagates
+    NaN, so a missing frame gives NaN wherever it is; the NaN-skipping min first used made it +∞ mid-sequence and NaN
+    in the last frame.
+  - **2-D Procrustes alignment** (`Procrustes2D`): weighted similarity alignment of keypoint sets (no reflection),
+    returning the rotation-scale as a complex multiplier so the device work has no atan2, plus translation and RMS
+    residual; NaN when nothing, or a single location, was observed.
+  - **Masked Savitzky–Golay** (`MaskedSavitzkyGolay`): each window is fitted to its valid samples only, with
+    Savitzky–Golay's window placement; too few valid samples gives NaN. On the app's 3-frame dropout the held-position
+    derivative shows a fake peak, and this gives the true speed at every observed frame.
+  - **Parabolic peak refinement** (`ParabolicPeak`): the linear-domain three-point vertex, applied only at a genuine
+    local maximum; it separates kinetic-chain peaks 0.6 frames apart that argmax ties.
+  - **Masked gap fill** (`GapFill`): interior linear interpolation up to `maxGap`; leading, trailing and longer gaps
+    stay NaN.
+  - **The trainer's filed contract** (`CONSUMER_FEEDBACK_INBOX.md`, resolved): every vector it filed is a test
+    (`PerceptionActionFiledVectorTests`). Masked Savitzky–Golay gained `minValid`, `insideSupportOnly` and `widenBy`
+    for its two measured findings: the default rule extrapolates past the last observed sample (8 % / 22 % / 66 % RMS
+    one, two, three samples out), and refusing a window a dropout left sparse on a peak read it 67 % low where one step
+    wider read 8 % low on a σ = 2-frame bell. The defaults keep the original rule; `minValid: p + 2,
+    insideSupportOnly: true, widenBy: 1` is the trainer's, which a transcription of its `maskedHalfWindow` pins
+    position for position, bit-exact on the GPU and in tiers A and B (full). `GapFillReference.fractions` gives
+    each track's observed and bridged shares.
+- **Input-scaled parity contracts.** `SLParityContract.inputScaled(_:k:inputScale:relative:because:)` states an absolute
+  bound of K · 2⁻²³ times a measure of the inputs, and `SLParityContract.finiteScale(_:)` gives the usual measure. It is
+  for kernels whose coefficients or sample positions come from Metal's `cos`/`sin`, which differ from libm by at most
+  2⁻²³ in absolute terms (measured over [0, 1e5]): their error is set by the size of what was summed, so a cancelling
+  sum of large inputs is a small result carrying an input-sized error that no fixed bar states truthfully. Five
+  families gain `parityContract(inputScale:…)`, each K derived from the family's error model and checked against
+  measurement (`StressMeasureTests`, full ladder, every hazard): polar resample, K = 6·maxRadius + 2·max(width, height)
+  + 3, worst 32% of the bound used; the polyphase resampler, K = 5·(2·halfTaps + 1), 1%; the batched DTFT, K = 4 on the
+  taps' L1 norm, 7%; Crossfade, K = 4, 25%; the orthonormal DCT-II, K = 4 on the largest frame's L1 norm, 3%
+  (`DCT2Family.inputScale(input:frames:length:)`). Their existing `parityContract()` bars are unchanged; the DCT-II had
+  none, and its MFCC GPU test now uses this one in place of a fixed 1e-2 / 1e-3.
+- **Stated input domains** for three families whose disagreement outside them is not a defect. Complex onset
+  (`maxComponentMagnitude`, 1e19): beyond it a bin's magnitude overflows, and whether im − mag·sin(target) is
+  ∞ − ∞ or ∞ + ∞ turns on the sign of sin(π), because libm's atan2 returns π just below true π and Metal's just
+  above. The PLL tracker (`maxSampleMagnitude`, loop gain |y|·(|kp| + |ki|·dt)·dt ≤ 0.1, measured): at 0.25, 256-frame
+  runs drifted 0.02 apart, and at |y| ≈ 5e8 the loop is chaotic. The PLL also gains a `parityContract()`, 2e-3 absolute
+  or 1e-2 relative, which its tests already used. The harmonic-frequency EKF (`maxLogMagnitudeStep`, 1 neper per
+  frame, measured at log-levels −12 to +6): where the amplitude is small each step is about a·(1 + y) for
+  log-innovation y, so a drop near 1 neper takes it to within rounding of zero, where the Jacobian's sign is a
+  knife-edge. The reference alone, with its `logf` moved one ULP, leaves the bar on the same inputs the GPU does; at
+  4 nepers quiet partials fail outright. It gains a `parityContract()` with the 2e-3 / 2e-2 bar its test already used.
+- **Seven consumer-inbox families** (catalogue 188 → 195, then 194 after the duplicate removed below), committed after
+  the 1.23.0 tag as `0625401`, so they are not in the 1.23.0 release: windowed argmax around predicted
+  positions (value + stable lowest-index tie), perfusion residue recovery (shared truncated-SVD pseudo-inverse × voxel
+  time-activity curves), labelwise integer quantile (range-clipped median / percentile), the radiomics GLRLM, GLSZM and
+  NGTDM matrices, and embedding retrieval (mean pool, cosine scores, stable top-k). Each has a CPU reference, a
+  semantic contract, Metal lowerings, catalogue, usage-guide and symbol-index entries, detector signatures, and
+  CPU/Metal parity tests (`OutstandingFamilyTests`).
+- **Tier B parity-stress adapters for the families tier D listed as lacking one**, in five batches: pointwise,
+  normalisation and interpolation; stencils and PDE steps; morphology and sampling; signal; linear algebra,
+  reductions and the structured-data primitives; then the structured inputs and multi-buffer passes. Every family
+  with a GPU lowering now has one (437 adapters in all) except the CBOR-LD document plan, whose key-rewrite kernel has no
+  stage-level CPU reference to compare against (writing one from the kernel would agree by construction). Each
+  adapter mirrors the family's own parity test and holds the family to its stated claim. Multi-pass families (the
+  EDTs, the nearest-feature transform, CLAHE, labelwise scatter, the 1D FFT's bit-reversal and butterfly passes) run
+  as chained GPU passes (`StressStage`, which can carry several in-place buffers) against the full reference. The
+  four host-side designers and solvers (linear assignment, and the Remez, windowed-sinc and root-raised-cosine
+  designers) have no lowering by design; tier D now reports them as host-only, not as uncovered.
+- **Stress-lab mechanics:** `SC_STRESS_PROFILE=exact` holds every tier B adapter to bit-exactness instead of its
+  stated claim (a probe for tightening a claim, never a gate); integer outputs are compared as integers, so a
+  mismatch is critical rather than read as a subnormal float and filed as FTZ; and tier D's coverage rule no longer
+  accepts any prefix. `Window` had been "covering" windowed argmax and windowed-sinc design, `Transpose` transposed
+  Conv3D, and `FFT3D` the 1D FFT; all four now have adapters or a stated reason. Tier D distinguishes host-only
+  families (no lowering) and deferred adapters (a stated reason) from uncovered ones. A pass's output can be seeded
+  from the adapter's data (in-place kernels), and a chained pass can carry several buffers from the one before. The
+  distance-transform and nearest-feature-transform references are brute force, O(w·h·(w + h)), so their full-mode
+  shapes above 512 × 512 run at 513 × 511: at 1025 × 1025 each adapter took over 45 minutes, and the squared distances
+  stay exact integers far below 2²⁴ at either size.
+- **GPU lowerings for spectral shaping and the square-root covariance update**, each with a semantic contract, a
+  bit-exact parity claim, catalogue and symbol-index entries, a tier A registration and a tier B adapter.
+  `SpectralShapeLowering.applyGainMSL` is the per-bin gain pass the FFT family already carried as
+  `FFTLowering.spectralGainMSL` (which, with `FFTFamily.spectralGainContract`, now forwards to it, so existing
+  callers are untouched). `SquareRootCovarianceLowering.rankOneUpdateMSL(stateDimension:trackCount:downdate:)` runs
+  one track's rank-1 Cholesky update or downdate per thread, the reference's loop step for step with
+  `precise::sqrt`, and writes NaN where the reference returns nil (a downdate that would make the covariance
+  indefinite). Both are bit-exact against their references outside the subnormal regime (tier B at `.exact`;
+  `SquareRootCovarianceGPUTests`, `SpectralShapeGPUTests`).
+- `PhaseCorrelationReference.crossPower(_:_:epsilon:)` / `crossPowerBin`, `AnalyticSignalReference.spectrumMask`,
+  and `ParticleResamplingReference.normalise(_:)` / `cumulativeDistribution(normalised:)`: the per-bin and
+  cumulative steps the GPU lowerings perform, factored out of the references (which now call them, bit-identically),
+  so kernels are checked against the reference and not a test-local copy.
+- **Eight families for the ocular spatial interaction roadmap** (catalogue 199 → 207), decided in
+  `OCULAR_SPATIAL_AGENT_NOTE.md` from the AssistantApp roadmap, its review and the review's CPU geometry kit. Each has a
+  CPU reference, a semantic contract, an MSL lowering, a bit-exact parity contract its GPU test holds, catalogue,
+  usage-guide and symbol-index entries, a compile-sweep entry and tier A and tier B stress coverage
+  (`OcularSpatialFamiliesTests`, 51 tests). Where the kit has the semantics, its algorithms are transcribed in Double
+  as the oracle — an independent implementation, not SemanticCompute certifying itself.
+  - **Irregular-timestamp alignment** (`TimestampAlign`): a stream's value at arbitrary query times — linear (bounded
+    bracket), nearest (bounded distance, earlier on ties) or previous (the latest sample at or before the query). It
+    never extrapolates, and `compact` drops masked, non-finite and non-increasing samples, counting each reason, so a
+    missing timestamp is never read as time zero (the review found `CameraFrame` doing exactly that).
+  - **Ray–plane intersection** (`RayPlane`): plane UV, distance and incidence cosine for rays × planes, with the kit's
+    rejections in the kit's order — origin behind, grazing (tested before direction), pointing away, non-finite —
+    and UV never clamped. A plane's basis is validated on the host, never silently normalised.
+  - **Hysteresis event gate** (`HysteresisEvent`): entry/exit thresholds, minimum hold counts on both edges, NaN for
+    unobserved samples and a state that survives short gaps and resets after long ones — for pinch, fixation (on a
+    masked Savitzky–Golay speed), dwell and blink gates. Candidates × series in one dispatch, for threshold sweeps.
+  - **Projected box bounds** (`ProjectedBounds`): the screen rectangle of boxes under a perspective or off-axis view,
+    with corners behind the near plane clipped in clip space rather than divided through — the case where MatMul, a
+    divide and BoundsReduce produce a rectangle on the wrong side of the screen.
+  - **Ray picking with a depth stack** (`RayPick`): every pickable oriented box a ray passes through, sorted by entry
+    with stable ties, decorative geometry excluded; the slab test handles an axis-parallel ray on a face without the
+    textbook 0/0. Triangle meshes are left to the renderer's own hit test for now.
+  - **Ray closest approach** (`RayClosestApproach`): rays, not lines — diverging and parallel are answers, not points
+    behind the head (the review's defect in `VergenceEstimator`) — with the denominator from the cross product, where
+    Float's 1 − (a·b)² cancels at distance (measured over 50 targets at 5–8 m: more than 20× worse).
+  - **3-D Procrustes** (`Procrustes3D`): rigid or similarity alignment of weighted 3-D point sets via QCP (Newton on
+    Horn's characteristic polynomial, eigenvector from an adjugate column), chosen over power iteration, which
+    converges at ≈ 0.99 per step on nearly collinear sets and returns an unconverged rotation unflagged. Collinear
+    sets and non-unique optima return NaN; the quaternion is canonical.
+  - **Skeleton geometry features** (`SkeletonFeatures`): bone lengths, joint-angle cosines and reference-normalised
+    distances over a declared topology, measured after an affine that undoes crop, rotation and mirror — never in
+    normalised units across axes; missing joints poison only their own features. `SkeletonTopology.hand21` is a
+    preset whose palm scale is a convention to validate.
+
+  Deferred by design, as the note says: rotation composition with a declared Euler order (blocked on an empirical
+  head sweep, not on compute), gaze-uncertainty target scoring (dense layouts only), sRGB contrast measurement (M4C)
+  and Bloch vectors (only with the optional quantum adapter).
+
+- **CSR multi-source reachability (hop-distance dependency closure)** — answers "if I take this,
+  what else must come with it?": the dependency closure a transplant has to carry to compile, and the blast
+  radius of a change. One relaxation pass per dispatch, one thread per node, PULL along predecessor rows, so
+  the pass needs no atomics and has no write race. It returns hop DISTANCE and deliberately NO predecessor
+  tree — distance is order-independent, so CPU and Metal agree exactly, whereas "which predecessor was the
+  parent" is a race between equal-level nodes and any parity claim over it would be a claim about thread
+  scheduling. Multi-source means the whole seed set is one frontier: a node's distance is its hop count from
+  the nearest seed, not from the first one found. Rows list PREDECESSORS and the bindings are named for it,
+  because a reversed graph is otherwise silently wrong — it returns a well-formed answer to a different
+  question. Beyond `maxLevels` it reports `levelCapExceeded` rather than presenting a partial closure as a
+  complete one. Parallel within a pass, sequential across passes, and the split is stated rather than
+  implied. Verified against an independent queue-BFS oracle over 300 randomised directed graphs (cycles,
+  self-loops and duplicate edges included), plus exact CPU↔Metal parity on a pass that does real work.
+
+- **Batched bounded token diff (indel / LCS edit evidence)** — tells "the same declaration, lightly edited"
+  from "a different declaration", across many pairs at once, over interned UInt32 token IDs rather than
+  source text. One thread per pair: trim the common prefix and suffix, then a banded indel DP over the
+  differing cores. The metric is INDEL, not Levenshtein — a substitution reads as delete+insert, which is
+  what makes `insertions`/`deletions` exact hunk evidence rather than a distance nobody can act on. Not
+  interchangeable with banded DTW, which warps time and reuses elements; reconciliation consumes each token
+  once. Beyond the caller's band it reports `bandExceeded` and emits NO distance — returning the band as
+  though it were the answer would rank a rewritten declaration alongside a lightly edited one, which is the
+  judgement the evidence exists to make. Verified against an independent full-DP LCS oracle over 200
+  randomised pairs, plus exact CPU↔Metal parity. Requested by MacResilience, whose reconciliation is strong
+  on exact identity and exact structure and weak the moment a declaration is partly rewritten.
+- **Exact thresholded set-similarity join filter** — the arithmetic core of a prefix-filtered similarity
+  join, for consumers that must find WHICH pairs across a corpus meet an overlap threshold rather than score
+  pairs they already hold. Emits each set's prefix length and its admissible partner-size window; the host
+  builds the inverted index from them and `Batched variable-span sorted-set overlap` verifies the survivors.
+  The filter is exact — it never discards a qualifying pair, proven by an exhaustive test over 1,770 pairs at
+  four thresholds — and over-generates, which is the safe direction for a review queue. Thresholds are
+  rational `p/q` compared as `i·q >= u·p` in UInt64: a binary64 Jaccard rounds either way at the boundary and
+  the pair it drops is silently absent rather than visibly rejected. Requested by MacResilience, whose
+  semantic matrix groups only exact semantic identities and exact structural fingerprints today, so a moved
+  or renamed declaration whose fingerprint changed is invisible to it.
+
+### Removed
+
+- **The catalogue entry "YCbCr→RGB→luminance conversion"**, a duplicate present since 1.0.0 with no code of its own.
+  Its symbol-index entry pointed at `DICOMValue`, the DICOM value transforms' reference type, so the index credited
+  DICOM's `rescale` / `windowLevel` / `applyVOILUT` to colour conversion and left the DICOM family with "no CPU
+  reference". The working implementation is, and was, "Colour conversion (planar YCbCr → RGB + recomputed luma)"
+  (`ColorConversion*`), which inherits the removed entry's search keywords so the old wording still finds it. DICOM
+  value transforms now own `DICOMValueReference`. Catalogue 195 → 194; README, landing page, AGENTS, CONTINUATION and
+  MCP.md counts updated.
+
+### Fixed
+
+- **The container smoke tests asserted `serverInfo.version == '1.23.0'`**, in both the CI candidate job and the tag
+  workflow that publishes the image. On the v1.24.0 tag the publishing workflow would have failed that assertion and
+  never pushed a licensed image, leaving only the withdrawn one. Both now read the expected version from
+  `SLVersion.swift` in the same checkout, as the family count already did.
+- **The Linux executables need libcurl 4, and nothing said so.** They link the Swift runtime statically but load
+  `libcurl.so.4` at start-up, so on a minimal system every one fails with a bare loader error — found while testing
+  the v1.23.0 archives in a plain `ubuntu:24.04` container. `install.sh` now checks before downloading and says what
+  to install, and the release notes, quickstart, README and landing page state the requirement.
+- **The landing page credited the `2b63e64` CUDA run to an RTX 4070 Ti SUPER.** It ran on an RTX 5880 Ada; the page
+  now says so, with the whole-suite and zoo results from the same machine. Its test count and the kind-bar caption
+  ("the 1.23.0 catalogue", for bars pinned to the current one) are corrected too.
+- **`Tools/sync-dist-metadata.sh` always published the 1.23.0 release notes.** It now copies the notes for the
+  version `SLVersion` declares and refuses if that file is missing.
+
+- **Seven families used Metal's default `sqrt`, `log`, `exp`, `acos`, `cos`, `sin` or `tanh` where their references
+  use libm's.** The default builtins are not correctly rounded (`sqrt` differs on 28% of inputs), and the 2026-09-19
+  full run measured the result: 79 stress cases in five families broke their stated bars purely because of the root.
+  Spring-electrical layout, level-set reinitialisation, batched QR least squares, batched SPD solve and RBF now use
+  `precise::sqrt` (the RBF kernel shapes' `exp`/`log` too), and all five are clean in full mode with no bar widened.
+  Peak picking, symmetric 3×3 eigenvalues, spectral flatness and the moiré grating also moved to `precise::`, which
+  narrowed but did not close their gaps — those are the measured contracts and the domain above.
+- **The stress lab called a documented GPU behaviour an unexplained divergence.** Apple's `fmin`/`fmax` compare
+  flushed values but return the UNFLUSHED operand, so the GPU hands back 1e-45 where the reference holds 0 although
+  flushing changes nothing on the CPU — which the regime check, requiring the reference to change, could not
+  explain (leaky ReLU, minimum projection, 1D/3D erosion). Tier B now files those as
+  `parity.denormalFlush.subnormalOperand`, but only when EVERY difference disappears once subnormals and the sign of
+  zero are set aside on both sides; a subnormal against a normal still fails it.
+- **Windowed argmax returned NaN when the first sample in its window was NaN, and skipped NaN anywhere else.**
+  Reference and kernel both seeded the running maximum from the window's first sample and compared with `>`, and no
+  comparison against a NaN succeeds: [NaN, 1, 5, 2] gave (NaN, 0) and [1, NaN, 5, 2] gave (5, 2). Parity stayed
+  green because both sides were wrong alike; the Perception-Action Trainer found it by chaining the masked derivative
+  (NaN = refused) into it, where a joint entering the frame late lost the strike's peak. Both now skip NaN wherever it
+  sits and keep the first maximum; an all-NaN window returns (NaN, target). The repro and the chain are tests that
+  fail on the old source, and a stress adapter puts NaN in every window's first slot. The other searches seeded from
+  a first sample were audited; none has the same dependence.
+- **`FamilySymbolIndex` was blind to references and lowerings declared on shared types.** Eight catalogued
+  families showed "no CPU reference": Pointwise, PointwiseBinary, PointwiseUnary, Lerp, Stencil, Reduction,
+  Gather/Scatter and registration metrics. The first seven keep their references in `CPUReferenceExecution`'s nested
+  enums, or in extensions of them. Lerp, PointwiseBinary and PointwiseUnary also showed "no lowering", because their
+  kernels are extensions of the shared `Pointwise{1,2,3}DLowering`. The scanner now attributes a nested reference enum
+  to its own name, and an extension written in another family's `<P>Family.swift` to that family, keeping
+  fully-qualified selectors. The plain Pointwise family correspondingly stops claiming the unary, binary and lerp
+  kernels. Registration metrics links its real reference type, `RegistrationMetricReference`; DICOM value
+  transforms link `DICOMValueReference` (see Removed).
+- **Catalogue contract flags matched the code in only 191 of 195 families.** Spatial grid has a contract but was
+  marked `hasContract: false`. Spectral shaping and the square-root covariance update were marked `true` with no
+  contract or lowering in the source; both are now `false` until they have one.
+- **Tier A of the stress lab never swept 31 lowerings** (tier D's `sweep.notCovered`): FDN reverb, the structured-data
+  and byte primitives, CBOR-LD / CDDL, graph CSR, embedding retrieval, windowed argmax, perfusion, labelwise quantile
+  and the three radiomics matrices. All are registered; each compiles clean across the full shape ladder.
+
+Defects found by the 2026-09-18 full stress campaign (seed `0x5EED5CADE0000001`, commit `0625401`); every regression
+test below was run against the pre-fix source and failed there unless noted.
+
+- **MatMul (naive and threadgroup-tiled) fused its dot product.** `acc += a * b` is one expression, which Metal
+  contracts into fma even under `mathMode = .safe`. Beyond up to 1 ULP per term, near ±FLT_MAX a fused product never
+  rounds to ∞, so the reference's `∞ − ∞ = NaN` came back ±∞ (43 tier-B criticals). Each product is now its own
+  statement; both kernels are bit-exact against the reference, and the family's header and tiled-kernel doc no longer
+  claim an exactness the kernels lacked. `MatMulAndAffineContractionTests`; the existing parity tests now assert `.exact`.
+- **`Pointwise1DLowering.unaryAffineMSL` fused `x * gain + bias`** (the 2D/3D kernels were already split). At
+  x = −FLT_MIN, gain = bias = FLT_MIN the exact fma fell below FLT_MIN and was flushed to 0; the reference returns
+  FLT_MIN (2 criticals, plus 1-ULP drift on ordinary data).
+- **`Sobel2D.magnitude` fused `c + 2·f` and `gx² + gy²`**, hiding the reference's overflow: NaN on the CPU, ∞ on the
+  GPU near ±FLT_MAX (22 criticals). Every product is now its own statement; the parity contract's stated residual is
+  now only the `sqrt` rounding. `SobelMagnitudeContractionTests` (pins the NaN/∞ class of every pixel).
+- **`NLMSLowering.filterMSL` could not create a pipeline above ~65k taps** — the private `float w[filterLength]`
+  exceeded the GPU stack (tier A, 2 criticals at 65,537 and 1,048,577). Filters longer than
+  `NLMSLowering.maxPrivateFilterLength` (4,096) now keep their weights in a device scratch buffer (`wScratch`, size
+  `scratchCount(numChannels:filterLength:)`, contents ignored). Shorter filters are unchanged, binding table included,
+  and the two paths are bit-identical over the taps a signal reaches. `NLMSLongFilterTests` (pre-fix evidence: the tier
+  A report and a pipeline-creation bisection; the tests call the new API, so they cannot compile against the old one).
+- **The generic IR→Metal emitter contracted multiplies and let NaN vanish through `sin`/`cos`** (tier C: 4 exact-profile
+  1-ULP divergences from C, 2 NaN-versus-0). Every emitted kernel now carries a small prelude: `sl_mul` (a templated
+  multiply that Metal cannot contract with a surrounding add) and `sl_sin`/`sl_cos` (NaN for non-finite input,
+  bit-identical to the builtins otherwise). `GenericEmitterSemanticPinsTests` (pre-fix evidence: the tier C report).
+- **The optimiser folded transcendentals with the host's libm**, so `sin(0.1)` optimised to a literal one ULP from what
+  Metal computes and the original and optimised kernels disagreed (tier C, 1 critical). `sin`, `cos`, `sqrt`, `exp`,
+  `log`, `atan2` and `pow` are no longer folded; exact operations still are.
+
+Defects found by the 2026-09-18 coverage batches (same seed); criticals are tier B at quick size, before → after.
+
+- **Metal contracted `a * b + c` in every hand-written kernel.** `mathMode = .safe` does not stop contraction within
+  an expression, so kernels written to mirror an unfused reference op for op did not. Every Metal source the library
+  generates now opens with `#pragma METAL fp contract(off)` (43 preamble sites in 20 files, plus the builder and the
+  emitter), and `KernelCompileAllTests` fails a lowering without it. Measured at the runtime's settings (MSL 3.1,
+  `.safe`): 5,899 of 65,536 random `a * b + c` differed from the unfused result before, 0 after. `BACKENDS.md`'s
+  2026-09-10 note that the pragma "is not honoured" had tested `fp_contract(off)`, an underscore spelling Metal
+  ignores. With no change to their arithmetic, ROI-Align 3D (25 → 0), oblique ray-cast (238 → 0), Resample1D
+  (16 → 0), ResampleAffine (41 → 0) and Conv3D (5 → 0) came clean, and the exact probe found them, and geodesic
+  distance, bit-exact outside the subnormal regime. Their stated claims are not tightened here.
+- **Metal's default builtins are wrong at the edges, and seven kernels reached an edge.** `atan2` returns NaN for
+  (±0, ±0) and (±∞, ±∞) — a digitally silent STFT bin or a zero IQ sample is exactly (0, 0); `tanh` returns NaN
+  for x ≥ 44.5; `sin` and `cos` return 0 for NaN, ±∞ and large finite arguments (departing from libm from
+  |x| ≈ 6.6e6). The `precise::` builtins are IEEE there, and these kernels now use them: complex-domain onset
+  (49 → 4; the four need ±∞ spectra and the known ±π-row difference), the FM discriminator (39 → 0; its header had
+  claimed `atan2(0,0)` was "platform-consistent 0"), Kuramoto (37 → 0), the PLL tracker (53 → 17, see decisions)
+  and the ESN reservoir (88 → 0).
+- **Kernels that claimed or needed a correctly rounded root used Metal's `sqrt`**, which is not correctly rounded
+  (28% of random inputs; `precise::sqrt` is). Symmetric 2×2 eigenvalues now uses `precise::sqrt`; its header no longer
+  credits `mathMode = .safe` with preventing contraction, and its test asserts the `.exact` its title always
+  claimed (the exact probe finds only subnormal inputs differing). Optical flow uses the same closed form, whose λ₂
+  decides validity (8 warnings → 0), and mesh decimation normalises face normals with it (3 → 0, 15 warnings → 0).
+- **Nine references used Swift's `Float.pi`, rounded toward zero, against kernels using the nearest π** (`M_PI_F` or a
+  decimal literal), so every trig argument ran one ULP apart: the polyphase resampler (20 → 11; the rest is the
+  window's `0.5 + 0.5·cos` cancelling at its edge), the RBJ biquad designer, the constant-Q Hann window, the onset
+  and phase-unwrap `princarg`, the MFCC DCT, 3×3 eigenvalues, the window generator, and the PLL's wrap (53 → 21 → 17
+  with the builtins above). Host-only designers (Remez, Kaiser length, diffuse coherence) and host-computed twiddle and
+  coefficient tables keep `Float.pi`: nothing on the device disagrees with them. `windowSumFactorisesAcrossAxes` moved
+  to an 8/8/4 fixture, because the nearer π left the old one without an association difference to demonstrate.
+- **Seven references broke the ordering contract** (`SLOrdering`: NaN is skipped, as the kernels' `fmin`/`fmax`
+  skip it): geodesic distance (11 → 0), the harmonic-frequency EKF (6 → 0), 3D box IoU (8 → 0), covariance PCA
+  (which also seeded its extent with ±FLT_MAX instead of ±∞; 2 → 0), volume projection (NaN cases → 0), and the
+  batch-1 colour conversion and mirror-symmetry clamps (47 and 11 → 0, with their products split).
+- **Three kernels inverted a reference guard, so NaN took the other branch**: optical flow (`l2 < min` against
+  `l2 >= min`; 44 → 0) and MVDR weights (`x > t` against `!(x <= t)` at three guards; 42 → 0).
+- **The CBOR structural scan disagreed with its reference on valid documents.** It raised the depth when a container
+  OPENED, so `[]` and `{}` reported depth 1 against the reference's 0, and it skipped the declared-length checks, so a
+  truncated container kept counting tokens. The kernel is now an iterative mirror of the reference (78 integer
+  mismatches → 0). `metalCBORScanEdgeDocuments` fails on the pre-fix kernel.
+- **The sigma-point kernel's Cholesky disagreed with the reference in two ways.** Its guard was `s <= 0`, which a NaN
+  pivot passes, so the GPU wrote the finite mean as point 0 where the reference reports that no factor exists; and
+  its pivot root was Metal's `sqrt`, whose last bit decided positive-definiteness against the reference where
+  A₁₁ − L₁₀² lands at 0 (1 critical with hazard covariances). Now `!(s > 0)` and `precise::sqrt`.
+  `SigmaPointsNaNCovarianceTests` fails on the pre-fix guard.
+- **The generic emitter's `sl_sin`/`sl_cos` only patched non-finite arguments.** Metal's default `sin`/`cos` also
+  collapse for large finite ones (off by more than 1e-3 from ~6.6e6, 0 by 1e37), so an emitted kernel disagreed with
+  the interpreter there. The helpers are now `precise::sin`/`precise::cos`, which keep the NaN semantics and track
+  libm at every magnitude. `largeFiniteArgumentsToSinAndCosTrackTheInterpreter` fails on the old prelude.
+- **The analytic-signal mask multiplied the negative bins by 0**, turning an infinite bin into NaN; they are now set
+  to 0, as the reference does (13 → 0).
+- `CanonicalKeyOrderingReference.order(_:)` breaks ties between equal keys by index explicitly, as the kernel does;
+  `sorted(by:)` is not documented to be stable.
+- Batch 1: `PointwiseLerp` (1D/2D/3D) and RBF interpolation split their fused products (15 and 47 → 0, before the
+  pragma made that systemic); robust standardisation documents that its inputs must be finite (±∞ gives
+  `|∞ − ∞| = NaN` deviations).
+
+Found by the full-mode rerun after the merge (`be04adb`, same seed), which also explained tier C #176:
+
+- **The generic IR→Metal emitter still handed three operations to Metal builtins that are wrong at IEEE edges.**
+  Tier C #176 (critical) was `k0 / round(-0.0)`: Metal's `round`, and `precise::round`, return +0 for every x in
+  (−0.5, −0], so the quotient was +∞ where C and the interpreter give −∞. `.round` now goes through a prelude
+  helper, `sl_round`, which is `copysign(round(x), x)`; it matched `roundf` bit for bit on 16.8M inputs, where the
+  bare builtin missed 4.1M, each a lost sign of zero. Tier C #342 and #366 (warnings) were `atan2(1, -0.0)`, which
+  the default `atan2` returns as −π/2; it also returns NaN for (±0, ±0) and (±∞, ±∞). `.atan2` is now
+  `precise::atan2`, right on all 361 pairs of 19 special values apart from 12 whose true result is subnormal or
+  underflows to −0. `.sqrt` is now `precise::sqrt`: the IR's square root is correctly rounded, and the default
+  builtin missed the IEEE root on about 27% of non-negative random inputs. Three new
+  `GenericEmitterSemanticPinsTests` fail on the pre-fix emitter: `sqrt` 1,169 of 4,096, `atan2` 48 pairs, and
+  `round` and `1 / round` 328 of 4,116 each.
+- **The WGSL emitter's `sl_round` rounded twice.** `sign(x) * floor(abs(x) + 0.5)` rounds the sum `abs(x) + 0.5`
+  before flooring it, so 0.49999997 became 1 and the odd integers in [2^23, 2^24) moved one away from zero; it also
+  turned −0.0 into +0.0. The helper now truncates and steps away from zero when the discarded fraction reaches 0.5,
+  and both steps are exact. There is no WebGPU runtime in the core suite, so it was checked by translating it with
+  naga 30 to MSL and running that on an M3 Pro: at `mathMode = .safe`, 0 of 16.8M inputs differ from `roundf`
+  (the old helper: 65,105). `EmitterWGSLBackendTests` pins the new text.
+- **Mutual-information binning trapped on huge and non-finite intensities.** `MutualInformationReference.binIndex`
+  converted `floor(t · bins)` to `Int` before clamping, so -1e38 (the stress lab's large-magnitude hazard) crashed
+  the process, as ±∞ and NaN would; the kernel's `int(floor(...))` was undefined there. Both now clamp in float
+  first, with the ordering contract's NaN-skipping clamp, so NaN lands in bin 0 and every in-range value bins as
+  before. `extremeAndNonFiniteValuesClampWithoutTrapping` traps on the pre-fix source.
+- **Spectral flatness overflowed at the top of the float range.** It formed exp(mean log(mag + eps)) and the plain sum
+  before dividing, so exp(log(FLT_MAX)) rounded to +∞ in the reference (the GPU returned 0.99999) and a frame of large
+  magnitudes summed to +∞, reporting +∞ or 0 for a quantity that lies in (0, 1]. Both sides now take the ratio in the
+  log domain and accumulate the mean as Σ mag/n, and a silent frame is exactly 1 (it was 0.99999994).
+  `largeMagnitudesStayBounded` fails on the pre-fix source.
+- **The pointwise unary square root and reciprocal square root used Metal's default `sqrt`** while claiming
+  bit-exactness on the grounds that it is correctly rounded under `mathMode = .safe`; it is not. The 2026-09-19
+  full stress run found them 1 ULP off (2 through the reciprocal) in 730 cases across 1D, 2D and 3D, graded as
+  warnings because ULP drift is. Both now use `precise::sqrt` (rsqrt stays `1 / precise::sqrt(v)`, since the
+  reference rounds twice); full-mode tier B re-run: nothing left outside the subnormal regime.
+- **The complex-polar phase collapsed to 0 or ±π with both operands above about FLT_MAX/4**, a regime its header
+  had written off as the platform's: Metal's default `atan2` overflows internally there (the full run: re = 9.39e37
+  gave −0.0 against libm's −1.263, 56 cases). Finite non-zero pairs now go to `precise::atan2`, which holds to
+  FLT_MAX within 2 ULP of libm; `phaseHugePairsParityOnDevice` fails on the old kernel, and the full-mode re-run
+  leaves only subnormal inputs.
+- **An abstaining row emitted zeros that read as measurements, across three families.** Every output array
+  was zero-initialised and each abstention path simply skipped the row, so the numbers left behind were not
+  absent — they were the most misleading values available. In **token diff** a pair whose true distance
+  exceeded the band reported `indelDistance == 0`, which this family documents as *identical*: a rewritten
+  declaration claimed to be a perfect match, and any consumer ranking ascending by distance sorted the least
+  similar pairs to the top. In the **similarity-join filter** an abstaining set reported a prefix of 0 and a
+  window of [0, 0] — a filter that probes nothing and admits nothing, so it silently discarded true pairs
+  instead of over-generating, failing in the one direction a candidate filter must never fail in. In **CSR
+  reachability** a capped sweep returned its reachable count as an `Int` when what it knows is a floor, not
+  a count. Each family now writes a sentinel no real measurement can equal (`noMeasurement` / `noBound`,
+  both `UInt32.max`) to *every* numeric output of an abstaining row, and `reachableCount` is `Int?`, absent
+  unless the closure is complete. A status beside the number was never enough, because the number was usable
+  on its own. The CPU reference and the MSL lowering shared the defect identically, which is why parity was
+  green throughout; the token-diff parity fixture now carries a deliberately abstaining pair, so the sentinel
+  itself is compared CPU-to-Metal rather than assumed. Reported by MacResilience, whose own releases quoted a
+  capped divergence figure of 455 as fact for three releases when the uncapped figure was 479.
+
+### Changed
+
+- **The NVIDIA runner's executed-CUDA evidence is current again, at `2b63e64`** (20 Sep 2026): an RTX 5880 Ada
+  Generation, driver 595.71.05, compute capability 8.9, CUDA 12.8, Swift 6.2 on Ubuntu 24.04, rented for the run.
+  17 CUDA-package tests across three suites passed on the device, and the same box ran the WHOLE package suite
+  (1,272 tests in 308 suites) and every divergence-zoo specimen (15/15 diagnosed as declared). This is the first
+  executed CUDA evidence since `029cac9` stopped the optimiser folding transcendentals with the host's libm, which
+  moved a constant `sin`/`cos`/`exp` onto the device — the question that made the rerun worth renting a GPU for.
+  `CUDA_RUNNER.md`, `BACKENDS.md`, `README.md`, `CONTINUATION.md`, the landing page and the runner's own README
+  now cite this checkpoint; the RTX 4070 Ti SUPER run at `f183b0d` and the two-board runs before it stay as
+  historical cross-device evidence.
+- **Parity claims that still named fused multiply-add contraction as their residual now say what the probe found.**
+  Contraction stopped being a difference once every Metal source opened with `#pragma METAL fp contract(off)` (see
+  Fixed), but 19 parity contracts and five family headers kept naming it. Each was probed with the stress lab's exact
+  profile (`SC_STRESS_PROFILE=exact`) over the full shape ladder and every hazard, and changed only as far as the
+  probe showed:
+  - **Tightened to bit-exact** (`.exact`, expected cause `denormalFlush`), no difference outside the subnormal regime:
+    BatchedCorrelation (cross, mirrored), BatchedFIR, BoxIoU3D, CFAR (CA, OS), CentroidAssign, EKFPredictPerTrack,
+    EnvelopeFollower, Gammatone, NGTDM, PartitionedSpectralMAC, PerfusionResidue, PhaseUnwrap (predictive,
+    sequential), PolyphaseChanneliser (arm stage), ROIAlign3D, SavitzkyGolay, SpectralCorrelation, and
+    EmbeddingRetrieval's mean pool. ROI-Align 3D's measured 256 ULP was contraction: its GPU test now runs
+    samplingRatio 1–4 against the exact contract, and its stress adapter reads the contract instead of a hard-coded
+    default float. BoxIoU3D's GPU test is gated by its contract too, and the tests that pinned `.defaultFloat` now
+    pin `.exact`.
+  - **Rationale corrected, bar kept:** FMDiscriminator's residual is `precise::atan2` against libm, at most 1 ULP;
+    every larger difference had a subnormal IQ input, which the GPU flushes (∞ times a flushed component is NaN).
+    EmbeddingRetrieval's cosine residual is Metal's default `sqrt`, which is not correctly rounded, at most 2 ULP.
+  - **Headers without a contract:** Correlation, SpMV, ISTFT (both modes) and colour conversion are bit-exact
+    outside the subnormal regime; their headers say so, and their stress adapters and GPU tests now hold `.exact`.
+    BatchedDTFT's header now puts its residual on the trig alone.
+  The README's "IEEE-safe math" paragraph no longer says unfused families split multiply and add by hand. Kept as
+  history: comments recording that a bar was once default float because of contraction, and the generic
+  doctrine in `SLDivergenceCause`, `SLCompatibilityDoctor` and `SLNumericProfile`, which describes other backends
+  and adopters' own kernels.
+- **`MetalRuntimeAdapter()` now documents `.shared` where a caller sees it.** The pipeline cache belongs to the
+  instance, so an adapter built per call compiles its shader every call; two consumers did that (the
+  Perception-Action Trainer's derivative, and five call sites in the DICOM adapter).
+- **`PerceptionActionOracleTests`** holds `SavitzkyGolay` to the Perception-Action Trainer's defaults (halfWindow 3,
+  polyOrder 3, 30 fps, 24 × 16): a strike still accelerating at contact keeps its peak at the last frame within 0.2%,
+  where the module's old clamp-central kernel read low and a frame early, and the GPU holds at that shape.
+- **The stress lab verifies the subnormal regime before downgrading it.** Apple GPUs flush fp32 subnormals inside
+  a computation and in comparisons, not only on input, and that cannot be switched off, so most of the regime
+  stayed critical. Tiers B and C now re-run the reference (tier C: the C backend) with the CPU flushing
+  subnormals too (FPCR.FZ on Apple Silicon) and compare with subnormals and the sign of zero set aside. A
+  divergence becomes the warning `parity.denormalFlush.ftzRegime` only when flushing changed the reference and
+  the flushing reference then agrees with the GPU; anything else stays critical. FZ mode was measured against the
+  GPU first (200,004 subnormal-heavy pairs, bit for bit on arithmetic, comparisons, selects, `sqrt`, `fma`, `floor`,
+  `exp` and float→int). On the known clusters, the min/max broadcasts, bounds reduction, embedding retrieval and 1D
+  erosion went to 0 criticals, and Crossfade and complex onset kept theirs. `StressFTZTests` pins the helper;
+  `STRESS_LAB.md` has the details.
+- **The stress lab takes a finding's severity from an element that breaks the profile.** It ranked every element that
+  differed, including ones inside the tolerance, and took the severity from the top one: DCT-II's "sign flips" of 5e-8
+  against −7e-8 pass its 1e-2 bar, yet made the verdict critical (3 criticals, now 0).
+- **Secondary writable buffers are at least as large as the largest buffer supplied.** Sized at the primary output's
+  count, testing the FDN reverb's `state` left its `out` 2,176 floats long, and the kernel's 16,448 writes ran into
+  `state`: the one FDN critical was the lab's own overrun. The FDN adapter also supplies `out` at full size.
+- **Stress adapters can carry a per-case bar** (`StressCase.profile`), used by the four input-scaled contracts, and
+  saturate hazard inputs to a family's stated domain (complex onset, the PLL tracker).
+- `CONSUMER_FEEDBACK_INBOX.md`: eleven resolutions said "Resolved in 1.23.0" for work first committed after that tag
+  (`0625401`). They now say unreleased. Each was checked against the v1.23.0 tree; the five that shipped in 1.23.0
+  (EKF per-track transition, phase unwrap, `LabelwiseScatter`, `wholeToken`, the BatchedCorrelation fix) keep 1.23.0.
+- README: the default-tolerance paragraph no longer attributes the ≤1-ULP residual to "hardware FMA in dot products".
+  MatMul's dot products are now unfused and exact; the residual comes from GPU builtins that are not correctly rounded,
+  and from any kernel that still contracts a multiply-add.
+- `BACKENDS.md` "Measured backend facts" gains five 2026-09-18 measurements: helper-function products are never
+  contracted, contraction can turn NaN into ∞ and flush near FLT_MIN, Metal `sin`/`cos` return 0 for NaN/±∞,
+  transcendentals are not correctly rounded on Metal, and per-thread private arrays hit a stack ceiling.
+- `FamilySymbolIndex` records `NLMSLowering.scratchCount(numChannels:filterLength:)`.
+- `BACKENDS.md` corrects the pragma record and adds the 2026-09-18 builtin measurements: the pragma, `sqrt` and
+  `precise::sqrt`, division (correctly rounded except for subnormal quotients), `tanh`, `atan2`, `sin`/`cos` at large
+  arguments, and why the runtime keeps `mathFloatingPointFunctions` at its default (`.precise` costs 2.2× on `sin`).
+- Recorded, not changed (see `STRESS_HANDOFF_2026-09-18.md`): the subnormal regime (separable median, watershed,
+  Gaussian-mixture 0/0, RLS, the biquad designer at −1540 dB, top-k and windowed-argmax ties); transcendental ULPs
+  amplified by cancelling ±FLT_MAX inputs (polar resample, the polyphase window edge, batched DTFT, DCT-II, spectral
+  flatness at the `exp(log FLT_MAX)` overflow boundary); the PLL's chaotic feedback on large inputs.
+
 ## [1.23.0] — 2026-09-17
 
 ### Added
@@ -1955,24 +3728,56 @@ stated tolerance (`SLCompatibilityDoctor`).
   `normalize` the `SLIntrinsic` mirrors, and Apple APIs (`vDSP.hanningDenormalized`, `String.capitalized`,
   `JSONSerialization`).
 
-[Unreleased]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.23.0...HEAD
+[Unreleased]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.30.0...HEAD
+[1.30.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.29.0...v1.30.0
+[1.29.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.28.0...v1.29.0
+[1.28.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.27.0...v1.28.0
+[1.27.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.26.0...v1.27.0
+[1.26.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.25.1...v1.26.0
+[1.25.1]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.25.0...v1.25.1
+[1.25.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.24.0...v1.25.0
+[1.24.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.23.0...v1.24.0
 [1.23.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.22.1...v1.23.0
 [1.22.1]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.22.0...v1.22.1
 [1.22.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.21.1...v1.22.0
 [1.21.1]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.21.0...v1.21.1
 [1.21.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.20.0...v1.21.0
-[1.20.0]: https://github.com/entertrainmentuk/semanticcompute/releases/tag/v1.20.0
+[1.20.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.19.0...v1.20.0
+[1.19.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.18.0...v1.19.0
+[1.18.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.17.0...v1.18.0
+[1.17.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.16.0...v1.17.0
+[1.16.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.15.0...v1.16.0
+[1.15.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.14.0...v1.15.0
+[1.14.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.13.0...v1.14.0
+[1.13.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.12.0...v1.13.0
+[1.12.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.11.0...v1.12.0
+[1.11.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.10.4...v1.11.0
+[1.10.4]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.10.3...v1.10.4
+[1.10.3]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.10.2...v1.10.3
+[1.10.2]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.10.1...v1.10.2
+[1.10.1]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.10.0...v1.10.1
+[1.10.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.9.3...v1.10.0
+[1.9.3]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.9.2...v1.9.3
+[1.9.2]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.9.1...v1.9.2
+[1.9.1]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.9.0...v1.9.1
+[1.9.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.8.0...v1.9.0
+[1.8.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.7.0...v1.8.0
+[1.7.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.6.1...v1.7.0
+[1.6.1]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.6.0...v1.6.1
+[1.6.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.2.0...v1.3.0
-[1.2.0]: https://github.com/entertrainmentuk/semanticcompute/releases/tag/v1.2.0
-[1.1.0]: https://github.com/entertrainmentuk/semanticcompute/releases/tag/v1.1.0
+[1.2.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/entertrainmentuk/semanticcompute/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/entertrainmentuk/semanticcompute/releases/tag/v1.0.0
 
 
 ---
 
 <!-- FINDER-STATUS:BEGIN (auto) -->
-> 📊 **Doc status:** 🟢 Complete · **100%** complete · Unreleased entitlement service and fail-closed distribution gate are recorded.
-> <sub>Finder tags: `Complete`, `▓▓▓▓ 75–100%` · auto-assessed 2026-09-16</sub>
+> 📊 **Doc status:** 🟢 Complete · **100%** complete · 1.30.0: 306 families (31 Image Studio + streaming prosody), suite and stress verified
+> <sub>Finder tags: `Complete`, `▓▓▓▓ 75–100%` · auto-assessed 2026-11-15</sub>
 <!-- AGENTS: after materially changing this module, refresh status+tag → `python3 Tools/MarkdownStatusQuickLook/tagkit.py set <THIS_FILE> <status> <percent> "<note>"` (status: complete|complete_improvable|in_progress|not_done|superseded|irrelevant). Protocol: Tools/MarkdownStatusQuickLook/DOC-STATUS-AGENTS.md -->
-<!-- FS-HASH:bf6d5c1a -->
+<!-- FS-HASH:17c56b70 -->
 <!-- FINDER-STATUS:END -->

@@ -1,9 +1,10 @@
-# SemanticCompute 1.23 — binary quickstart
+# SemanticCompute 1.30 — binary quickstart
 
 SemanticCompute compares a candidate numerical result with a reference you trust under an explicit tolerance.
 The commercial distribution is closed source and ships as signed binaries for macOS universal, Linux x86-64,
 and Linux AArch64. Paid tool execution requires an active `sc_lic_…` entitlement through
-`SEMANTICCOMPUTE_LICENCE_KEY`.
+`SEMANTICCOMPUTE_LICENCE_KEY`. The Linux executables need glibc and libcurl 4 at runtime (Debian/Ubuntu:
+`sudo apt-get install libcurl4`).
 
 ## Install the three command-line products
 
@@ -38,7 +39,7 @@ gemini mcp add semanticcompute "$HOME/.local/bin/semanticcompute-mcp" --scope us
 Cursor, VS Code/Copilot, Windsurf/Cascade, and any stdio MCP client are covered in
 [`docs/INSTALL-MCP.md`](docs/INSTALL-MCP.md). Restart the client after changing its MCP configuration.
 
-Call `sc_version` and require version `1.23.0`, an exact non-`unknown` build commit, 188 families, and 20 tools
+Call `sc_version` and require version `1.30.0`, an exact non-`unknown` build commit, 306 families, and 28 tools
 before relying on a newly installed process. Then begin with:
 
 - `sc_check_parity` for floating-point parity under `exact`, `default`, `ulp`, or `absrel` tolerance;

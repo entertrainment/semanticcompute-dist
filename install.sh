@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Install checksum-verified SemanticCompute 1.23.0 native distribution executables.
+# Install checksum-verified SemanticCompute 1.30.0 native distribution executables.
 set -euo pipefail
 
-VERSION="${SC_VERSION:-1.23.0}"
+VERSION="${SC_VERSION:-1.30.0}"
 REPOSITORY="${SC_DIST_REPOSITORY:-entertrainment/semanticcompute-dist}"
 INSTALL_DIR="${SC_INSTALL_DIR:-$HOME/.local/bin}"
 BASE_URL="https://github.com/${REPOSITORY}/releases/download/v${VERSION}"
@@ -13,6 +13,10 @@ case "$(uname -s):$(uname -m)" in
     PARITY_ASSET="semanticcompute-parity-macos-universal"
     LIVE_ASSET="semanticcompute-live-macos-universal.tar.gz"
     LIVE_PAYLOAD="semanticcompute-live-macos-universal"
+    # macOS only: receipt signing uses CryptoKit, which Linux builds compile out. Releases before it shipped have
+    # no such asset, so it is installed only when SHA256SUMS.txt lists it.
+    WORKBENCH_ASSET="semanticcompute-workbench-macos-universal.tar.gz"
+    WORKBENCH_PAYLOAD="semanticcompute-workbench-macos-universal"
     ;;
   Linux:x86_64)
     MCP_ASSET="semanticcompute-mcp-linux-x86_64.tar.gz"
@@ -31,6 +35,17 @@ case "$(uname -s):$(uname -m)" in
     exit 1
     ;;
 esac
+
+# The Linux executables link the Swift runtime statically but load libcurl 4 at start-up. Without it every one of
+# them fails with a bare loader error, so say so before downloading anything. Skip the check where ldconfig is absent.
+if [[ "$(uname -s)" == Linux ]]; then
+  LDCONFIG="$(command -v ldconfig || echo /sbin/ldconfig)"
+  if [[ -x "$LDCONFIG" ]] && ! "$LDCONFIG" -p 2>/dev/null | grep -q 'libcurl\.so\.4'; then
+    echo "SemanticCompute's Linux executables need libcurl 4 at runtime." >&2
+    echo "Install it first (Debian/Ubuntu: sudo apt-get install libcurl4), then re-run this installer." >&2
+    exit 1
+  fi
+fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/semanticcompute-install.XXXXXX")"
 cleanup() { rm -rf "$WORK"; }
@@ -64,6 +79,10 @@ verify() {
 
 echo "Downloading SemanticCompute v${VERSION} for $(uname -s) $(uname -m)…"
 download SHA256SUMS.txt
+WORKBENCH_ASSET="${WORKBENCH_ASSET:-}"
+if [[ -n "$WORKBENCH_ASSET" ]] && ! awk -v file="$WORKBENCH_ASSET" '$2 == file || $2 == "*" file { found = 1 } END { exit !found }' "$WORK/SHA256SUMS.txt"; then
+  WORKBENCH_ASSET=""
+fi
 for asset in "$MCP_ASSET" "$PARITY_ASSET" "$LIVE_ASSET"; do
   download "$asset"
   verify "$asset"
@@ -79,6 +98,13 @@ else
   PARITY_PAYLOAD="semanticcompute-parity"
 fi
 tar -C "$WORK/live" -xzf "$WORK/$LIVE_ASSET"
+if [[ -n "$WORKBENCH_ASSET" ]]; then
+  download "$WORKBENCH_ASSET"
+  verify "$WORKBENCH_ASSET"
+  mkdir -p "$WORK/workbench"
+  tar -C "$WORK/workbench" -xzf "$WORK/$WORKBENCH_ASSET"
+  [[ -f "$WORK/workbench/$WORKBENCH_PAYLOAD" ]]
+fi
 
 [[ -x "$WORK/mcp/semanticcompute-mcp" || -f "$WORK/mcp/semanticcompute-mcp" ]]
 [[ -f "$WORK/parity/$PARITY_PAYLOAD" ]]
@@ -88,11 +114,17 @@ mkdir -p "$INSTALL_DIR"
 install -m 0755 "$WORK/mcp/semanticcompute-mcp" "$INSTALL_DIR/semanticcompute-mcp"
 install -m 0755 "$WORK/parity/$PARITY_PAYLOAD" "$INSTALL_DIR/semanticcompute-parity"
 install -m 0755 "$WORK/live/$LIVE_PAYLOAD" "$INSTALL_DIR/semanticcompute-live"
+if [[ -n "$WORKBENCH_ASSET" ]]; then
+  install -m 0755 "$WORK/workbench/$WORKBENCH_PAYLOAD" "$INSTALL_DIR/semanticcompute-workbench"
+fi
 
 if [[ "$(uname -s)" == Darwin ]]; then
   codesign --verify --strict --all-architectures "$INSTALL_DIR/semanticcompute-mcp"
   codesign --verify --strict --all-architectures "$INSTALL_DIR/semanticcompute-parity"
   codesign --verify --strict --all-architectures "$INSTALL_DIR/semanticcompute-live"
+  if [[ -n "$WORKBENCH_ASSET" ]]; then
+    codesign --verify --strict --all-architectures "$INSTALL_DIR/semanticcompute-workbench"
+  fi
 fi
 
 "$INSTALL_DIR/semanticcompute-parity" --version
