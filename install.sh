@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Install checksum-verified SemanticCompute 1.30.0 native distribution executables.
+# Install checksum-verified SemanticCompute 1.31.1 native distribution executables.
 set -euo pipefail
 
-VERSION="${SC_VERSION:-1.30.0}"
+VERSION="${SC_VERSION:-1.31.1}"
 REPOSITORY="${SC_DIST_REPOSITORY:-entertrainment/semanticcompute-dist}"
 INSTALL_DIR="${SC_INSTALL_DIR:-$HOME/.local/bin}"
 BASE_URL="https://github.com/${REPOSITORY}/releases/download/v${VERSION}"

@@ -8,7 +8,44 @@ ship out of step with the code.
 
 ## [Unreleased]
 
+## [1.31.1] — 2026-11-29
+
+### Fixed
+
+- **1.31.0 did not build on Linux.** `SCDiagnostics` (the opt-in problem reports) used `URLRequest` without
+  importing `FoundationNetworking`, where it lives on Linux; macOS does not need the import, so the macOS suite
+  passed and only the Linux release-archive build caught it. The import is added under
+  `#if canImport(FoundationNetworking)`, as the licence client already does. v1.31.0 was tagged but never
+  published as binaries; 1.31.1 is the release.
+
+## [1.31.0] — 2026-11-29
+
+### Fixed
+
+- **The MCPB manifest advertised 20 tools while the server served 28.** The hand-written list had fallen behind
+  (biquad response, colour map, CSR reachability, prove port, reconciliation lane, similarity-join filter, token
+  diff, verify receipt). It now lists all 28, and `Tools/validate-mcpb.py` compares the manifest with the server
+  source and refuses any difference.
+- **CIEDE2000's `pow25To7` literal warned on every build.** 25⁷ is not representable as a Float. The constant is
+  now written as its exact Float value, 6 103 515 648, with identical bits (0x4FB5E621), so nothing changes but
+  the warning.
+- **Three Swift 6.2 type-check timeouts and a hidden-file scan in the imaging tests.** The spectral-probe oracle
+  test is split into typed steps with the same arithmetic. The symbol scanner skips hidden files, as SwiftPM does,
+  so a tree copied with macOS `tar` (`._Name.swift` metadata) no longer fails it.
+- **`Tools/build-linux-docker-assets.sh` could not build on Docker Desktop or colima.** SwiftPM's database cannot
+  live on a bind mount, so the scratch is now a named volume. The release gate's Python runs in a separate root
+  container.
+
 ### Changed
+
+- **The repositories live under the `entertrainment` account again** (moved from the `entertrainmentuk`
+  organisation, whose expired Enterprise trial stopped every Actions run). Release tooling, the installer, the
+  MCP registry entry, the SBOM licence URL and the container namespace name `entertrainment`.
+- **The licence service sells and serves Pro directly.** Stripe Checkout with Managed Payments (Stripe is the
+  merchant of record) issues a Pro licence key once payment completes. Renewal extends it and cancellation
+  disables it. Opt-in problem reports, a country-level activity view and the operator's SC Inbox app read from it.
+  The service licenses every shipped executable, including the workbench and the metrics monitor.
+
 - **The comparison tools' element ceiling is raised 100 000 → 4 000 000, and is now configurable.** The old limit
   turned away work the tools can genuinely do: a 128³ volume is 2 097 152 voxels, so a whole-volume comparison was
   refused by a factor of twenty while a machine with gigabytes free sat idle. The new default clears 128³ per array
@@ -25,6 +62,21 @@ ship out of step with the code.
   actually enforced — previously the same number was written in 51 places and could drift.
 
 ### Added
+
+- **Opt-in problem reports from licensed installations (`SCDiagnostics`).** Off unless the operator sets
+  `SEMANTICCOMPUTE_DIAGNOSTICS=1`. When on, errors, warnings and slow operations (default ≥ 10 s,
+  `SEMANTICCOMPUTE_DIAGNOSTICS_SLOW_MS`) are reported to the licence service as a closed set of identifier-only
+  fields: category, code, executable, operation, catalogue family, version, platform, duration and count. No
+  messages, inputs, outputs, paths or source are ever sent, and the service refuses anything else. Every report sent
+  is also written to a local JSONL file the operator can read. Reporting never blocks, slows or fails the operation.
+  The MCP server reports failed and slow tool calls. Only commercial builds report to production.
+- **The metrics monitor is a full dashboard.** The menu-bar applet now shows a banner with calls in the last 30
+  days against the previous 30, plus stat tiles (active days, streaks, tools, targets). It adds a daily activity
+  chart by event kind and a connection map (MCP hub → tools → families, backends and kinds, coloured by outcome,
+  with a pulse on connections used in the last 24 h and a hover inspector). A "Popular" ranking with 30-day
+  sparklines, a live log and breakdowns complete it. The time-aware aggregation is library code,
+  `SCMetricsDashboard`, with tests. `semanticcompute-metrics-monitor --snapshot <png> [tab]` renders it to an
+  image. The data is still the operator's own opt-in local file; nothing is sent anywhere.
 
 - **Fuzz Factory support on the netlist family** (for Circuit Lab's ZVEX Fuzz Factory specification and its review):
   a `bjtPNP` element (the NPN law with reversed junction voltages and negated terminal currents — a PNP stage with a

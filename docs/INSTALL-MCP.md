@@ -1,6 +1,6 @@
 # Install SemanticCompute MCP in Claude, Codex, Gemini, and editor agents
 
-SemanticCompute 1.30 exposes 28 MCP tools for numerical parity, divergence diagnosis, family discovery,
+SemanticCompute 1.31 exposes 28 MCP tools for numerical parity, divergence diagnosis, family discovery,
 kernel inspection, and bounded structured-data verification. Tool calls do not modify caller data or a source
 workspace. Commercial binaries perform an outbound HTTPS entitlement checkout and persist a random installation
 identifier with owner-only permissions.
@@ -21,7 +21,7 @@ client configuration under your control.
 
 ## Claude Desktop
 
-Download `semanticcompute-mcp.mcpb` from the 1.30 release and open it in Claude Desktop. The bundle declares the
+Download `semanticcompute-mcp.mcpb` from the 1.31 release and open it in Claude Desktop. The bundle declares the
 licence key as a required masked setting and injects it through `SEMANTICCOMPUTE_LICENCE_KEY`.
 
 ## Claude Code
@@ -117,9 +117,9 @@ Set the command to the absolute path of `semanticcompute-mcp`, pass no arguments
 `SEMANTICCOMPUTE_LICENCE_KEY` through the client's secret/environment mechanism. Restart the client, call
 `sc_version`, and require:
 
-- semantic version `1.30.0`;
+- semantic version `1.31.1`;
 - a 40-character build commit rather than `unknown`;
-- 306 registered families;
+- 314 registered families;
 - 28 MCP tools.
 
 Existing MCP sessions retain the process they already started, so verification must happen in a new session.

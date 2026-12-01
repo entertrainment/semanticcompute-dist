@@ -551,7 +551,7 @@
   <div class="wrap row">
     <div class="brand"><span class="glyph" aria-hidden="true"></span> SemanticCompute</div>
     <nav>
-      <span class="pill sig">v1.30.0</span>
+      <span class="pill sig">v1.31.1</span>
       <a class="ghost-link section-link" href="#new">What’s new</a>
       <a class="ghost-link section-link" href="#live">Live status</a>
       <a class="ghost-link section-link" href="#contract">Proof</a>
@@ -588,12 +588,12 @@
         <div class="cta-row">
           <a class="btn primary" href="pricing.html">Get Pro — £49/month →</a>
           <a class="btn ghost" href="#live">Live verification →</a>
-          <a class="btn ghost" href="https://github.com/entertrainment/semanticcompute-dist/blob/main/RELEASE_NOTES_1.30.0.md">Release notes →</a>
+          <a class="btn ghost" href="https://github.com/entertrainment/semanticcompute-dist/blob/main/RELEASE_NOTES_1.31.1.md">Release notes →</a>
           <a class="btn ghost" href="#contract">The parity contract →</a>
         </div>
         <div class="platforms" aria-label="Platforms and availability">
-          <span class="pf"><b>macOS 1.30.0</b> — universal Intel + Apple Silicon; Developer-ID signed and notarised</span>
-          <span class="pf"><b>Linux 1.30.0</b> — x86-64 + AArch64 binaries built from the tagged commit in the Swift 6.2 container (glibc + libcurl 4)</span>
+          <span class="pf"><b>macOS 1.31.1</b> — universal Intel + Apple Silicon; Developer-ID signed and notarised</span>
+          <span class="pf"><b>Linux 1.31.1</b> — x86-64 + AArch64 binaries built from the tagged commit in the Swift 6.2 container (glibc + libcurl 4)</span>
           <span class="pf">emits <b>Metal · portable C · WebGPU · CUDA&nbsp;(recorded device parity)</b></span>
         </div>
         <div class="statline" role="list" aria-label="The current source verification surface">
@@ -620,16 +620,18 @@
     <div class="wrap">
       <div class="release-mast">
         <div class="sec-head">
-          <p class="eyebrow">Current release · 1.30.0 · imaging, proved</p>
-          <h2>32 new families for image validation, measurement and reconstruction.</h2>
-          <p class="lead">Version 1.30.0 grows the released catalogue from 274 to 306 families: 31 for photographic
+          <p class="eyebrow">Current release · 1.31.1 · circuits, reports, imaging</p>
+          <h2>Circuit simulation, opt-in problem reports, and the 1.30 imaging families.</h2>
+          <p class="lead">Version 1.31.1 brings the catalogue to 314 families with eight for audio-electronics simulation (a
+            modified-nodal-analysis netlist and seven circuit elements), adds opt-in problem reports from licensed
+            installations, and lists every MCP tool in the Claude Desktop extension. Version 1.30.0 added 32 families: 31 for photographic
             validation, assessment, calibration and reconstruction, plus streaming prosody analysis. Each has a
             deterministic CPU reference, a stated contract and an external or closed-form oracle. 22 run on the GPU
             under a measured tolerance, 17 of them bit-exact; the 10 host-only families say so. Pro is now on sale
             online, with the licence key issued the moment payment completes.</p>
         </div>
         <div class="release-actions">
-          <a class="btn copy" href="https://github.com/entertrainment/semanticcompute-dist/releases/tag/v1.30.0">View all 16 assets →</a>
+          <a class="btn copy" href="https://github.com/entertrainment/semanticcompute-dist/releases/tag/v1.31.1">View all assets →</a>
           <a class="btn ghost" href="https://github.com/entertrainment/semanticcompute-dist/blob/main/CHANGELOG.md">Changelog →</a>
         </div>
       </div>
@@ -689,9 +691,9 @@
         </div>
       </div>
 
-      <div class="release-proof" role="list" aria-label="SemanticCompute 1.30.0 release proof">
+      <div class="release-proof" role="list" aria-label="SemanticCompute 1.31.1 release proof">
         <span role="listitem"><b class="ok">TAGGED</b>exact source commit stamped</span>
-        <span role="listitem"><b class="ok">16 ASSETS</b>native cut + evidence</span>
+        <span role="listitem"><b class="ok">ASSETS</b>native cut + evidence</span>
         <span role="listitem"><b>MACOS</b>universal · signed · notarised</span>
         <span role="listitem"><b>LINUX</b>x86-64 + AArch64 from the tag</span>
         <span role="listitem"><b>SUPPLY CHAIN</b>SHA-256 · SBOM · notice</span>
@@ -939,7 +941,7 @@ curl https://semanticcompute-trial.douglas-57d.workers.dev/v1/health</div>
       </div>
 
       <div class="card" style="margin-top:18px; border-left:3px solid var(--diverge)">
-        <span class="kicker">Local engineering evidence · not 1.30 release proof</span>
+        <span class="kicker">Local engineering evidence · not 1.31 release proof</span>
         <h3>Keep the wins, losses and unrun consumer fields together.</h3>
         <p>The extended ledger reports release-mode local family measurements from <code>HEAD 55ae773</code>
           plus a recorded dirty-source digest, including faster, slower and parity-preserving outcomes. Its
@@ -1020,7 +1022,7 @@ curl https://semanticcompute-trial.douglas-57d.workers.dev/v1/health</div>
             target, plus 11 in the Live and licence targets); three backends execute in-core (Metal, C, WebGPU). The
             optional CUDA runner has 17 tests across three suites recorded green on an RTX 5880 Ada at source
             checkpoint <code>2b63e64</code>, where the whole package suite (1,272 tests) and all 15 zoo specimens also
-            ran. That checkpoint precedes the 1.30.0 tag, so later changes, including every 1.30.0 imaging family, are not claimed as NVIDIA-executed.</p>
+            ran. That checkpoint precedes the 1.30.0 and 1.31.1 tags, so later changes, including every family they added, are not claimed as NVIDIA-executed.</p>
         </div>
       </div>
 
@@ -1108,7 +1110,7 @@ curl https://semanticcompute-trial.douglas-57d.workers.dev/v1/health</div>
 
           </div>
           <p style="margin-top:18px;color:var(--text-dim);font-size: 0.8125rem;max-width:52ch">Counts are the current
-            source catalogue (the 1.30.0 release carries 306), pinned by a test — the page cannot claim families the
+            source catalogue (the 1.31.1 release carries 314), pinned by a test — the page cannot claim families the
             source does not carry. Browse them from any MCP client: <code style="font-family:var(--font-mono);font-size:.9em">sc_list_families</code>
             returns each family's reference, contract and lowering signatures.</p>
         </div>
@@ -1180,7 +1182,7 @@ curl https://semanticcompute-trial.douglas-57d.workers.dev/v1/health</div>
           <div class="sec-head" style="margin-bottom:24px">
             <p class="eyebrow">Release artifacts · licence controlled</p>
             <h2>Give every serious coding agent the same numerical proof tools.</h2>
-            <p class="lead">The complete 1.30.0 distribution ships the MCP server, parity CLI and Live service as signed, notarised
+            <p class="lead">The complete 1.31.1 distribution ships the MCP server, parity CLI and Live service as signed, notarised
               universal macOS binaries and x86-64 + AArch64 Linux archives, plus the workbench on macOS. Every binary carries the exact
               tagged source commit; the release also includes checksums, an SBOM, licence notice and CUDA evidence.
               This release checks an expiring, revocable entitlement before CLI, MCP, or Live
@@ -1196,7 +1198,7 @@ curl -fsSL raw.githubusercontent.com/entertrainment/<span class="s">semanticcomp
 <span class="c"># Claude Desktop: just double-click semanticcompute-mcp.mcpb (Settings ▸ Extensions)</span></div>
           <p style="color:var(--text-dim); font-size: 0.8125rem; margin-top:10px">
             Prefer a manual binary? Grab one from <a href="https://github.com/entertrainment/semanticcompute-dist/releases" style="color:var(--diverge)">Releases</a>.
-            Read the <a href="https://github.com/entertrainment/semanticcompute-dist/blob/main/RELEASE_NOTES_1.30.0.md" style="color:var(--diverge)">detailed 1.30.0 notes</a>
+            Read the <a href="https://github.com/entertrainment/semanticcompute-dist/blob/main/RELEASE_NOTES_1.31.1.md" style="color:var(--diverge)">detailed 1.31.1 notes</a>
             or the <a href="https://github.com/entertrainment/semanticcompute-dist/blob/main/CHANGELOG.md" style="color:var(--diverge)">complete changelog</a>.
             Per-client setup (Claude Desktop · Claude Code · Codex · Gemini · VS Code · Cursor · Windsurf) is in the
             <a href="https://github.com/entertrainment/semanticcompute-dist/blob/main/docs/INSTALL-MCP.md" style="color:var(--diverge)">install guide</a>.</p>
@@ -1264,7 +1266,7 @@ curl -fsSL raw.githubusercontent.com/entertrainment/<span class="s">semanticcomp
 <footer>
   <div class="wrap row">
     <span>© 2026 Douglas Horner (Entertrainment) · commercial licence · <a href="pricing.html">Pricing</a> · <a href="terms.html">Terms</a> · <a href="refund.html">Refunds</a> · <a href="privacy.html">Privacy</a> · <a href="mailto:douglas@entertrainment.co.uk">Contact</a></span>
-    <span>SemanticCompute v1.30.0 · Metal · Portable&nbsp;C · WebGPU · CUDA&nbsp;(recorded device parity)</span>
+    <span>SemanticCompute v1.31.1 · Metal · Portable&nbsp;C · WebGPU · CUDA&nbsp;(recorded device parity)</span>
   </div>
 </footer>
 
