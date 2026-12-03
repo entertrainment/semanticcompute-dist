@@ -18,7 +18,7 @@ tool. 1.30.0 added 31 families for photographic validation, assessment, calibrat
 - **Licence-gated binaries.** CLI, MCP, Live and workbench compute operations require an active expiring,
   revocable entitlement. Trial keys can have execution-credit and installation ceilings; paid keys follow their
   plan. Help, version, MCP discovery and health remain available for activation diagnosis.
-- **Buy online.** Pro is £49/month per developer from the [pricing page](https://entertrainment.github.io/semanticcompute-dist/pricing.html);
+- **Buy online.** Pro is £39/month per developer, VAT included, with a 7-day free trial, from the [pricing page](https://entertrainment.github.io/semanticcompute-dist/pricing.html);
   the licence key is shown as soon as payment completes.
 - **Complete native cut.** macOS is universal, Developer-ID signed and notarised. Linux x86-64 and AArch64
   archives are built from the tagged commit in the Swift 6.2 container. The 16-asset release also carries the
